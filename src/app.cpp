@@ -9,6 +9,7 @@
 #include "focus.h"
 #include "menu.h"
 #include "effect.h"
+#include "platform_play.h"
 #include "secret.h"
 #include "sketch_director.h"
 #include "beat.h"
@@ -98,9 +99,12 @@ struct Actor : Character {
     double lastMove=0,lastDraw=0;
     int drawnX=0,drawnY=0,seatRise=0;
     unsigned long frames=0;
+    bool queuedLayer=false;
+    int queuedCut=INT_MAX;
+    const world::Journey* queuedPath=nullptr;
     POINT start{},last{};
     void present(const Config& cfg,bool passing=false,const Friendship* show=nullptr,int side=0,Actor* fruit=nullptr,
-                 const world::Journey* path=nullptr,int hideBelow=INT_MAX) {
+                 const world::Journey* path=nullptr,int hideBelow=INT_MAX,const platform::Frame* play=nullptr) {
         Pose p=show?submitted:pose();
         if(!show)ball=orbit.point();
         bool scene=show&&show->scene==Friendship::Secret&&show->stage==2;
@@ -116,6 +120,7 @@ struct Actor : Character {
             const float contact=std::clamp(1-gap/.18f,0.f,1.f);
             if(contact>0) p.lift-=gpu.floorGap(p)*contact*contact*(3-2*contact);
         }
+        if(play&&!little)play->fitOrb(p,ball);
         submitted=p;
         drawsBall=cfg.orb&&!passing&&!(scene&&show->secret==11&&directingOrb(show->time));
         if (std::cos(p.yaw)<-.5f) ++rearFrames;
@@ -125,10 +130,21 @@ struct Actor : Character {
             front=fruit->mask();
             front.cx-=pos.x();front.cy-=pos.y();
         }
+        if(queuedLayer)gpu.deferNextRead();
         const auto& f=little&&path&&path->atEdge()&&path->mount!=0?
                         gpu.attached(p,pos.height(),clock,energy,path->mount):
                         little?gpu.octopus(p,pos.height(),clock,energy,groundStyle?walks.drive(gait,stride):gait,stride,touch?&front:nullptr):
                         gpu.render(p,pos.height(),drawsBall,ball);
+        if(queuedLayer){queuedCut=hideBelow;queuedPath=path;return;}
+        publish(f,path,hideBelow);
+    }
+    void finishLayer(){
+        if(!queuedLayer)return;
+        queuedLayer=false;
+        publish(gpu.finishRead(),queuedPath,queuedCut);
+        queuedPath=nullptr;
+    }
+    void publish(const Frame& f,const world::Journey* path,int hideBelow){
         SIZE dimensions{f.width,f.height};
         POINT dst{pos.x()-f.cx,pos.y()-seatRise-f.cy},src{};
         if(hideBelow!=INT_MAX){
@@ -580,6 +596,8 @@ struct Pet : Actor {
             // A skit keeps its footing. Reserve only its performers in
             // exploration, not in the minds driving this same performance.
             for(int i:{0,1})if(sketches.plays(i))context.reserved|=1u<<i;
+            for(int i:{0,1})if(stagePlay.playing(i))
+                explore.agent[i].delay=std::max(explore.agent[i].delay,.36);
             if(terrainProbe&&!verifyAutoplay){
                 for(int i:{0,1})if(!(context.reserved&(1u<<i)))explore[i].tick(dt,i?zy.pos:pos,s,map,cfg.terrain);
                 explore.relay(dt,lives,context,s,map,cfg.terrain,!quiet&&!context.reserved);
@@ -596,8 +614,10 @@ struct Pet : Actor {
             }
         }
         auto living=world();
+        const unsigned reservedForTravel=living.reserved;
+        living.reserved|=unsigned(stagePlay.mask());
         lives.tick(dt,living);
-        const unsigned unavailable=unsigned(house.reserved())|heldMask();
+        const unsigned unavailable=unsigned(house.reserved())|heldMask()|unsigned(stagePlay.mask());
         if(!unavailable)friends.tick(dt,*this,zy,cfg.friendVisible,cfg.gravity,cfg.roam,false,
                      focus.state()||held()||show.active()||now<attentionUntil||fullscreen,cfg.orb,test!=3);
         else for(int i=0;i<=int(cfg.friendVisible);++i)if(!(unavailable&(1u<<i))){
@@ -628,8 +648,8 @@ struct Pet : Actor {
             // The door sequence owns its own launch and landing. Feeding a
             // projected centre into Bounce would start an invisible second
             // spin and apply it on the first free desktop frame.
-            a.animate(cfg,dt,pt,track,quiet,now,game,explore[i],prune::world::Transit::crossing(house.s.pet[i]));
-            if(available&&!(living.reserved&(1u<<i))&&falling&&friends.scene==Friendship::Free&&!lives.link.active()&&lives.m[i].node.id<0)
+            a.animate(cfg,dt,pt,track,quiet,now,game||stagePlay.playing(i),explore[i],prune::world::Transit::crossing(house.s.pet[i]));
+            if(available&&!(reservedForTravel&(1u<<i))&&falling&&friends.scene==Friendship::Free&&!lives.link.active()&&lives.m[i].node.id<0)
                 explore[i].catchShelf(a.pos,x,y,s,map,cfg.terrain);
         }
     }
@@ -668,8 +688,9 @@ struct Pet : Actor {
     std::vector<Monitor> displays;
     bool verify=false, tray=false, modernTray=false, running=true, ready=false, saveFailed=false;
     bool menuOpen=false,verifyAutoplay=false;
+    platform::Director stagePlay;
     bool transparent() const {return cfg.pass;}
-    double nextFrame=0,lastFrame=0,playAt=0,attentionUntil=0;
+    double restDue=0,nextFrame=0,lastFrame=0,playAt=0,attentionUntil=0;
     bool suspended=false;
     POINT pointer{};
     int test=0,playIndex=0,failures=0;
@@ -1292,6 +1313,7 @@ struct Pet : Actor {
                 if(observing)trackSupports();
             } catch (...) {
                 if (++failures>3) throw;
+                queuedLayer=zy.queuedLayer=false;
                 ready=false; gpu.init(failures>=2); zy.gpu.share(gpu); ready=true; renderedSize=zy.renderedSize=passSize=0; nextFrame=seconds()+.15;
             }
         }
@@ -1340,6 +1362,54 @@ struct Pet : Actor {
             listen();
         }
     }
+    void shelfMotion(float dt,bool both,double now){
+        platform::Stage stage{};
+        stage.enabled=cfg.roam&&cfg.gravity&&(!verify||verifyAutoplay)&&
+            !held()&&(!menuOpen||stagePlay.active)&&!fullscreen&&!show.active()&&!sketches.active()&&
+            !lives.prop.present&&!lives.link.active()&&friends.scene==Friendship::Free&&
+            !friends.queued&&!beats.active()&&(!focus.active()||focus.state()==1);
+        for(int i=0;i<=int(both);i++){
+            Actor& a=i?zy:mainPet();
+            auto& r=explore[i];
+            auto& s=stage.seat[i];
+            s.x=float(a.pos.x());s.h=float(a.pos.height());s.floor=a.pos.y()+s.h*.5f;
+            s.left=a.pos.minX()-s.h*.5f;s.right=a.pos.maxX()+s.h*.5f;
+            // Facial expressions already fade as the performance takes over.
+            // Treating a blink as a body lock lets the earlier finisher
+            // monopolize a shared shelf, especially after a simultaneous drop.
+            s.ready=!(house.reserved()&(1<<i))&&!a.wantsSleep()&&!a.pressed&&!a.dragging&&
+                !a.pos.moving()&&!a.pos.clingSide()&&!a.bounce.active()&&!a.gesture.amount&&
+                !night.forActor(i).kind&&!r.routing()&&!r.freefall&&!r.gripping()&&!r.interiorActing()&&
+                lives.m[i].node.id<0&&!lives.pauses.scene[i].active()&&
+                (r.bound||a.pos.grounded())&&(i||cfg.orb);
+            if(r.bound){
+                if(r.surface<0||r.surface>=int(map.surfaces.size())){s.ready=false;continue;}
+                auto& e=map.surfaces[r.surface];
+                s.ready&=terrain::horizontal(e.kind)&&!r.reroute;
+                s.support=uintptr_t(e.hwnd)^(uintptr_t(e.generation)<<1);
+                s.left=float(e.a.x);s.right=float(e.b.x);
+            }
+        }
+        // On arrival at an outside wall let zy weigh a climb before a
+        // prop can reserve either participant and change the social context.
+        // Interior shelves and clocks do not use this ground-level grace.
+        if(stage.enabled&&!stagePlay.active&&both&&stage.seat[1].ready&&
+           !zy.pos.projected()&&zy.pos.screenGrip()&&!focus.active()&&!watch.active()&&
+           lives.climbDelay<=0&&lives.m[1].edgeSeconds<4.1f){
+            auto& q=zy.pos;
+            int room=std::min(q.x()-q.minX(),q.maxX()-q.x());
+            if(room<.116f*(q.maxX()-q.minX()))stage.enabled=false;
+        }
+        if(focus.state()==1&&badge.playable())
+            stage.bar[0]={badge.rim(4),badge.rim(206),badge.sill(),focus.fraction(now),focus.rest()?2:1};
+        if(both&&watch.state()==1&&watchBadge.playable())
+            stage.bar[1]={watchBadge.rim(4),watchBadge.rim(206),watchBadge.sill(),watch.fraction(now),3};
+        if((focus.active()||watch.active())&&!stage.bar[0].kind&&!stage.bar[1].kind)stage.enabled=false;
+        stagePlay.tick(dt,stage);
+        auto& f=stagePlay.frame;
+        badge.respond(f.contact,f.bar==0?f.strength:0);
+        watchBadge.respond(f.contact,f.bar==1?f.strength:0);
+    }
     void personalMotion(float dt,bool both,bool quiet) {
         const auto w=world();
         const bool together=both&&w.pair()&&w.distance()<int(3.7f*std::max(pos.height(),zy.pos.height()))&&
@@ -1349,7 +1419,7 @@ struct Pet : Actor {
             Actor& peer=i?mainPet():zy;
             const auto& mind=lives.m[i];
             const auto& ride=explore[i];
-            const bool free=(i==0||both)&&!(w.reserved&(1u<<i))&&!a.wantsSleep()&&!a.pressed&&
+            const bool free=(i==0||both)&&!stagePlay.playing(i)&&!(w.reserved&(1u<<i))&&!a.wantsSleep()&&!a.pressed&&
                 !a.dragging&&!a.pos.thrown()&&!a.pos.clingSide()&&a.pos.grounded()&&
                 !night.forActor(i).kind&&!ride.gripping()&&!ride.flight()&&!ride.interiorActing()&&
                 !friends.passing&&friends.scene==Friendship::Free&&!sketches.plays(i)&&
@@ -1411,6 +1481,10 @@ struct Pet : Actor {
         }
         beatPose(a,a.submitted,a.ball);
         if(ride.bound&&!a.little&&!a.asleep())ride.hand(a.ball,&a.submitted);
+        if(stagePlay.playing(a.little)&&!a.dragging&&!a.asleep()&&!a.pressed&&!rest.kind){
+            stagePlay.frame.apply(a.little,a.submitted,a.ball);
+            a.composed=true;
+        }
         house.transit.pose(a.little,house.s,a.submitted,a.ball);
         if(house.enabled&&house.s.pet[a.little].site==prune::world::Desktop)
             house.petals.pet[a.little].react(a.little,a.submitted,a.ball,a.dragging||friends.passing,a.asleep());
@@ -1420,7 +1494,8 @@ struct Pet : Actor {
         a.seatRise-=duck;
         a.present(cfg,(!a.little&&path.handOut&&prune::world::Transit::crossing(house.s.pet[0]))||friends.passing||(lives.prop.orb()&&lives.prop.present),&friends,
              both&&pos.sameScreen(zy.pos)?Friendship::side(*this,zy)*(a.little?-1:1):0,this,&path,
-             duck?int(std::lround(ride.foot.point.y)):INT_MAX);
+             duck?int(std::lround(ride.foot.point.y)):INT_MAX,
+             stagePlay.playing(a.little)&&!a.dragging&&!a.asleep()&&!rest.kind?&stagePlay.frame:nullptr);
     }
     bool animatingSupport(int i) const {
         const auto& r=i?explore.z:explore.p;
@@ -1504,10 +1579,16 @@ struct Pet : Actor {
             night.tick(dt,*this,zy,both,friends,house.reserved());
             sketches.tick(lives,world());
             beatFrame(dt);
+            shelfMotion(dt,both,now);
             personalMotion(dt,both,quiet);
             if (moving&&!(pos.moving()||(both&&zy.pos.moving()))) dirty();
         }
         if(!cfg.paused)ripple.present(hwnd,cfg.topmost,verify,cfg.beat,displays);
+        // Share an absolute deadline across both sleepers. Reuse their depth
+        // masks and bedding together if a fast companion asks for extra ticks.
+        const double restStep=1./(gpu.software()?24:30);
+        const bool restFrame=now+.002>=restDue;
+        if(restFrame)restDue=(restDue>now-restStep*.65?restDue:now)+restStep;
         for (Actor* a:{&mainPet(),&zy}) {
             if (a->little&&!both) continue;
             if(house.hidden(a->little)){
@@ -1515,20 +1596,25 @@ struct Pet : Actor {
                 a->renderedSize=0;continue;
             }
             const bool sleeping=a->asleep()&&!a->active()&&!night.forActor(a->little).animating();
-            const double interval=a->little||!cfg.orb?.30:.145;
             // The travelling actor owns the high refresh budget. Its idle
             // companion can reuse the previous surface between pose updates.
             const bool passive=!sketches.plays(a->little)&&!a->active()&&!a->pressed&&!animatingSupport(a->little)&&!show.active()&&!beats.active()&&
                 !night.animating()&&!lives.active()&&friends.scene==Friendship::Free&&
                 (a->little?pos.moving():(both&&zy.pos.moving()));
-            const bool refresh=!cfg.paused&&(sleeping?now-a->lastDraw>=interval:
+            const bool refresh=!cfg.paused&&(sleeping?restFrame:
                 !passive||now-a->lastDraw>=1./60-.001);
             if (refresh||a->renderedSize!=a->pos.height()||(!a->little&&passed!=(friends.passing||house.transit.route[0].handOut))) {
+                // Submit both GPU command streams before waiting for either
+                // staging texture. Both still publish inside this same tick.
+                a->queuedLayer=both&&!house.hidden(0)&&!house.hidden(1)&&
+                    friends.scene!=Friendship::Secret&&!gpu.software();
                 submit(*a,both);
             }
             else if(a->drawnX!=a->pos.x()||a->drawnY!=a->pos.y()) a->shift(true);
             if (!IsWindowVisible(a->hwnd)) ShowWindow(a->hwnd,SW_SHOWNOACTIVATE);
         }
+        finishLayer();
+        zy.finishLayer();
         if(verify&&inputAt>0) {
             latency=int(std::lround(1000000*(seconds()-inputAt)));
             inputAt=0;
@@ -1544,10 +1630,10 @@ struct Pet : Actor {
         helpFront=helping;
         worldPresent(dt);
         drawPass();
-        bedding[0].bedtime(hwnd,cfg.topmost,verify,night.plum,mask(),zy.mask());
+        bedding[0].bedtime(hwnd,cfg.topmost,verify,night.plum,mask(),zy.mask(),int(frames));
         // The solo cap belongs to zy. Keep that pair behind the fruit
         // even when its cached sleeping pose outlives several rolling frames.
-        bedding[1].bedtime(zy.hwnd,cfg.topmost,verify,night.bean,mask(),zy.mask());
+        bedding[1].bedtime(zy.hwnd,cfg.topmost,verify,night.bean,mask(),zy.mask(),int(zy.frames));
         if(!bedding[1].visible())capOrdered=false;
         else if(!capOrdered)capOrdered=bedding[1].behind(hwnd);
         if(both&&friends.stage==2&&(friends.scene==Friendship::Spar||
@@ -1562,14 +1648,16 @@ struct Pet : Actor {
             const auto& item=lives.prop;
             effect.life(hwnd,cfg.topmost,verify,mask(),both?zy.mask():Blocker{},item,
                         lives.link.step==life::Using?item.u:0);
+        } else if(stagePlay.active){
+            effect.onShelf(hwnd,cfg.topmost,verify,mask(),both?zy.mask():Blocker{},stagePlay.frame);
         } else effect.hide();
         terrainOverlay(now);
         if(verify)observer.publish(now,lives,world());
         clocks(now);
-        bool napping=asleep()&&(!both||zy.asleep());
-        bool playing=sketches.active()||night.animating()||show.active()||(friends.scene!=Friendship::Free&&friends.scene!=Friendship::Nap);
+        bool sleepingVisible=(!house.hidden(0)&&asleep())||(both&&!house.hidden(1)&&zy.asleep());
+        bool playing=stagePlay.active||sketches.active()||night.animating()||show.active()||(friends.scene!=Friendship::Free&&friends.scene!=Friendship::Nap);
         bool fast=held()||(!cfg.paused&&((!house.hidden(0)&&active())||(both&&!house.hidden(1)&&zy.active())||playing||beats.active()||ripple.active()));
-        int fps=fast?(gpu.software()?30:60):napping?(cfg.orb?6:3):focus.active()?12:
+        int fps=fast?(gpu.software()?30:60):(sleepingVisible||focus.active())?(gpu.software()?24:30):
                 cfg.orb?(gpu.software()?20:30):both?20:12;
         if(fullscreen&&!fast)fps=8;
         if(lives.active()&&!playing&&!held()&&!beats.active()&&!ripple.active()&&!pos.moving()&&
@@ -1578,7 +1666,7 @@ struct Pet : Actor {
             const auto step=lives.link.step;
             const bool flight=lives.prop.present||step==life::Give||step==life::Returning||step==life::Lend||
                               step==life::Missing||step==life::Found||step==life::Catching;
-            fps=gpu.software()?25:flight?60:30;
+            fps=gpu.software()?30:(flight||fast||lives.link.active())?60:30;
         }
         const bool showingClock=badge.open()||watchBadge.open();
         if(!cfg.paused&&!fullscreen&&!gpu.software()){
@@ -1600,7 +1688,7 @@ struct Pet : Actor {
             const double step=1./(showingClock?std::max(16,fps):fps);
             // Keep the cadence when a timer wakes a little late. Never
             // issue a burst of catch-up renders after a genuine stall.
-            const double slip=nextFrame>0&&fps>=60?std::clamp(now-nextFrame,0.,.24*step):0.;
+            const double slip=nextFrame>0&&fps>=24?std::clamp(now-nextFrame,0.,.24*step):0.;
             nextFrame=now+step-slip;
         }
     }
@@ -1955,6 +2043,9 @@ struct Pet : Actor {
         case 196:return house.fps();
         case 197:return int(house.carrying);
         case 198:return house.reserved();
+        case 9301:return stagePlay.mask();
+        case 9302:return stagePlay.active?stagePlay.play.group:-1;
+        case 9303:return stagePlay.active?stagePlay.play.index:-1;
         case 190:return house.s.prefs.doorY;
         case 191:return house.s.prefs.wallpaper;
         case 192:return house.s.prefs.autoDoor;

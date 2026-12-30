@@ -107,6 +107,7 @@ public:
 };
 
 struct Dial {
+    float touch=0,force=0;
     int state=0;
     float fraction=0;
     bool rest=false;
@@ -124,6 +125,7 @@ class Badge {
     WNDPROC original=nullptr;
     FrameCapture capture;
     Dial dial;
+    float contactX=0,contactForce=0;
     int w=0,height=0,px=0,py=0,style=9,testDpi=0,down=0;
     POINT simulated{-1000,-1000};
     unsigned count=0;
@@ -144,6 +146,10 @@ public:
     bool open() const { return visible||animating; }
     int progress() const { return int(alpha*1000); }
     int width() const { return w; }
+    bool playable() const {return visible&&alpha>.99f&&hover<.02f&&!down&&style==9;}
+    float rim(float x)const {return px+(dial.shift+x)*w/268.f;}
+    float sill()const {return py+33*height/40.f;}
+    void respond(float x,float force){contactX=x;contactForce=force;}
     void design(int value) { style=value; }
     void dpi(int value) { testDpi=value; }
     void pointer(int x,int y) { simulated={x,y}; }

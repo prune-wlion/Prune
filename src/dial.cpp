@@ -503,6 +503,15 @@ struct Art {
             grad(part,F(0,15),F(0,25),mix(coral,zy?0xffffebea:paper,.1f),coral);
         }
         g.Restore(s);
+        if(d.force>.001f){
+            float x=d.touch,y=31.5f,spread=5+6*d.force;
+            auto color=fade(zy?0xff924760:coral,.9f*d.force);
+            // A small pair of traveling strokes. Nothing changes the time
+            // fill, the digits or the input bounds.
+            line(x-spread,y,x-2,y+2*d.force,color,1.4f);
+            line(x+2,y+2*d.force,x+spread,y,color,1.4f);
+            tile(x-1.75f,y-1+2*d.force,3.5f,3.5f,1.75f,color);
+        }
         if(d.pause>.005f){
             // A stationary pause mark fits in the existing typographic gap.
             for(float xx:{55.f,58.3f})tile(xx+extra,16.8f,1.55f,6.4f,.77f,fade(coral,d.pause));

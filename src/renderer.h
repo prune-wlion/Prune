@@ -47,6 +47,10 @@ public:
                           int side,const Blocker* a=nullptr,const Blocker* b=nullptr,float floor=-1);
     const Frame& nest(const sculpt::Mesh& shell,const sculpt::Mesh& furnishings,const sculpt::Mesh& front,
                       int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned revision,float pitch=0);
+    // One-shot overlap for independent layered windows. Consumers that
+    // don't opt in (including the room, export and tests) stay synchronous.
+    void deferNextRead();
+    const Frame& finishRead();
     const Frame& frame() const;
     bool software() const;
     int samples() const;

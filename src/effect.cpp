@@ -1,4 +1,5 @@
 #include "effect.h"
+#include "platform_play.h"
 #include "sketch_director.h"
 #include "secret.h"
 #include "playthings.h"
@@ -17,6 +18,27 @@ void Effect::hide() {
     if(win_)ShowWindow(win_,SW_HIDE);
     capture_.hide();
 }
+void Effect::onShelf(HWND owner,bool top,bool verify,Blocker p,Blocker z,const platform::Frame& anim){
+    anim.model(mesh_);
+    if(mesh_.indices.empty()||anim.unit<=0||!p.renderer){hide();return;}
+    if(!setup(owner,top,verify,*p.renderer,L"Prune.Effect"))return;
+    // One bounded surface follows the object irrespective of the gap
+    // between actors. Preserve subpixel motion inside the integer HWND.
+    int w=std::max(32,int(std::ceil(156*anim.unit/8))*8);
+    POINT dst{LONG(std::lround(anim.x))-w/2,LONG(std::lround(anim.y))-w/2};
+    for(auto& v:mesh_.vertices){
+        v.p.x+=(anim.x-dst.x)/anim.unit;v.p.y+=(anim.y-dst.y)/anim.unit;
+    }
+    auto mask=[&](Blocker& b)->Blocker*{
+        if(!b.renderer||!b.pose||b.height<=0)return nullptr;
+        b.cx-=dst.x;b.cy-=dst.y;
+        return b.cx < -b.height||b.cx>w+b.height||b.cy < -b.height||b.cy>w+b.height?nullptr:&b;
+    };
+    const float surface=anim.bar<0?(anim.floor-dst.y)/anim.unit:-1.f;
+    const Frame& image=scene_.sculpted(mesh_,w,w,w/anim.unit,w/anim.unit,1,mask(p),mask(z),surface);
+    upload(image,dst,verify);last_=0;id_=-4;origin_=dst;
+}
+
 void Effect::play(HWND owner,bool top,bool verify,Blocker p,Blocker z,const sketch::Director& show){
     auto& src=show.stage.m;
     auto& anchor=show.owner()?z:p;
@@ -146,10 +168,9 @@ bool Effect::behind(HWND front)const{
         SetWindowPos(wearer,front,0,0,0,0,flags)&&
         SetWindowPos(win_,front,0,0,0,0,flags);
 }
-void Effect::bedtime(HWND owner,bool top,bool verify,const Night::Track& bed,Blocker p,Blocker z){
+void Effect::bedtime(HWND owner,bool top,bool verify,const Night::Track& bed,Blocker p,Blocker z,int frame){
     if(!bed.kind||bed.reveal()<.012f){hide();return;}
     const bool both=bed.shared(),singleZ=bed.kind==Night::Stars;
-    const int frame=int(bed.time*(bed.animating()?60:6));
     if(!setup(owner,top,verify,*p.renderer,singleZ?L"Prune.BlueCap":L"Prune.Bed"))return;
     const Blocker& solo=singleZ?z:p;
     float unit=both?std::max(p.height,z.height):solo.height;

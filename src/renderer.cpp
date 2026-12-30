@@ -78,6 +78,7 @@ struct Renderer::State {
     unsigned revision=0;
     bool cached=false,shellCasts=false;
     Frame frame;
+    bool deferRead=false,pendingRead=false;
     int currentSize=0;
     Mesh eyes=makeEyes();
     struct Ring { float y, radius; };
@@ -295,9 +296,18 @@ struct Renderer::State {
     void read(){
         if (msaa>1) ctx->ResolveSubresource(resolved.Get(),0,color.Get(),0,format);
         ctx->CopyResource(readback.Get(),msaa>1?resolved.Get():color.Get());
+        pendingRead=true;
+        if(!deferRead)finishRead();
+        deferRead=false;
+    }
+    void finishRead(){
+        if(!pendingRead)return;
+        pendingRead=false;
         D3D11_MAPPED_SUBRESOURCE map{};
         check(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&map));
-        for (int j=0;j<frame.height;j++) {
+        if(map.RowPitch==4u*frame.width)
+            std::memcpy(frame.pixels,map.pData,size_t(map.RowPitch)*frame.height);
+        else for (int j=0;j<frame.height;j++) {
             std::memcpy(frame.pixels+j*frame.width,static_cast<BYTE*>(map.pData)+j*map.RowPitch,4*frame.width);
         }
         ctx->Unmap(readback.Get(),0);
@@ -622,6 +632,8 @@ float Renderer::floorGap(const Pose& p) const {
         bottom=std::min(bottom,axial*ring.y-radial*ring.radius);
     return .5f*(1+bottom)*(1+p.stretch);
 }
+void Renderer::deferNextRead(){s->deferRead=true;}
+const Frame& Renderer::finishRead(){s->finishRead();return s->frame;}
 const Frame& Renderer::frame() const { return s->frame; }
 bool Renderer::software() const { return s->warp; }
 int Renderer::samples() const { return s->msaa; }

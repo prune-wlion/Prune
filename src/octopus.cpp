@@ -65,7 +65,9 @@ void connect(Mesh& mesh,int base,int sides,int count,bool end) {
 }
 struct Base {
     std::array<Vertex,skin> v;
-    std::array<float,skin> softness;
+    std::array<float,skin> softness,foot;
+    int firstFlex=0;
+    std::vector<Vertex> combed;
     Base() {
         v[0]=surface(0,0);v[skin-1]=surface(0,pi);
         for(int j=1;j<rows;j++)for(int i=0;i<around;i++)
@@ -97,6 +99,16 @@ struct Base {
         for(int i=0;i<skin;i++){
             float radial=std::sqrt(sq(v[i].x)+sq(v[i].z));
             softness[i]=smooth((-v[i].y-.08f)/.78f)*smooth(radial/.65f);
+            foot[i]=softness[i]*smooth((-v[i].y-.24f)/.65f);
+            // The undeformed crown is contiguous. Keep full rings for the
+            // first row touched by either a rub, a tap or the travelling wave.
+            if(!firstFlex&&i>0&&v[i].y<=.16f)firstFlex=1+((i-1)/around)*around;
+        }
+        combed.assign(v.begin(),v.begin()+firstFlex);
+        for(int i=1;i<firstFlex;i++){
+            auto& a=combed[i];
+            float inv=1/std::sqrt(sq(a.nx)+sq(a.ny)+sq(a.nz));
+            a.nx*=inv;a.ny*=inv;a.nz*=inv;
         }
     }
 };
@@ -184,6 +196,8 @@ void shapeOctopus(Mesh& mesh,const Pose& p,float time,float energy,float gait,fl
     const auto& rest=basis();
     const float strength=std::min(1.f,std::abs(gait));
     const float tapping=(1-strength)*(1-clamp(std::abs(p.rub)));
+    struct Sector {float lift,drift,pulse,wave;};
+    std::array<Sector,around> motion;
     for(int i=0;i<around;i++){
         float t=2*pi*i/around;
         // Opposite diagonal lobes brace while the other pair reach forward.
@@ -194,9 +208,17 @@ void shapeOctopus(Mesh& mesh,const Pose& p,float time,float energy,float gait,fl
         float lift=.114f*strength*smooth((-wave-.035f)*1.05f);
         float drift=-.135f*gait*std::sin(phase)*(1+.36f*wave);
         float pulse=.012f*energy*std::sin(time*1.44f-3*t);
-        for(int k=1+i;k<skin-1;k+=around){
+        motion[i]={lift,drift,pulse,wave};
+    }
+    std::copy_n(p.rub!=0?rest.combed.data():rest.v.data(),rest.firstFlex,mesh.vertices.begin());
+    // Stream each ring contiguously instead of walking the mesh at
+    // a 152-vertex stride for every angular sector.
+    for(int row=rest.firstFlex;row<skin-1;row+=around){
+        for(int i=0;i<around;i++){
+            const int k=row+i;
+            const auto& [lift,drift,pulse,wave]=motion[i];
             auto a=rest.v[k];float w=rest.softness[k];
-            const float foot=w*smooth((-a.y-.24f)/.65f);
+            const float foot=rest.foot[k];
             a.x+=foot*drift+w*a.x*(pulse+.038f*p.lag);
             a.y+=foot*lift+w*(a.y+1)*(.102f*p.lag-pulse);
             a.z+=w*a.z*(pulse+.038f*p.lag-.03f*strength*wave);
@@ -230,7 +252,7 @@ void shapeOctopus(Mesh& mesh,const Pose& p,float time,float energy,float gait,fl
             mesh.vertices[k]=a;
         }
     }
-    mesh.vertices[0]=rest.v[0];mesh.vertices[skin-1]=rest.v[skin-1];
+    mesh.vertices[skin-1]=rest.v[skin-1];
     eyes(mesh.vertices.data()+skin,p,rig);
 }
 } // namespace prune

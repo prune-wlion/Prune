@@ -24,7 +24,7 @@ try {
     $flags = @('-std=c++17','-O2','-Wall','-Wextra','-DNOMINMAX','-DUNICODE','-D_UNICODE','-D_WIN32_WINNT=0x0A00','-Isrc','-Ibuild','-static')
     $libs = @('-ld3d11','-lgdi32','-luser32','-lshell32','-lole32','-loleacc','-loleaut32','-luuid','-lgdiplus','-ladvapi32','-lcomctl32','-lshcore','-ldwmapi')
     $core = @()
-    foreach ($unit in 'model','motion','renderer','expression_score','sketch_director','placement','octopus','focus','dial','menu','startup','dust','effect','secret','nature','tricks','ink','ripple','nightcap','cushion','life','life_lab','signals','life_props','shell_geometry','mark_rail','interior_sensor','interior_terrain','terrain_win','terrain_graph','terrain_view','playground','exploration','side_nest','world_travel','world_life','world_memory','room','nest_menu','little_world') {
+    foreach ($unit in 'model','motion','renderer','expression_score','sketch_director','placement','octopus','focus','dial','menu','startup','dust','effect','secret','nature','tricks','ink','ripple','nightcap','cushion','life','life_lab','signals','life_props','shell_geometry','mark_rail','interior_sensor','interior_terrain','terrain_win','terrain_graph','terrain_view','playground','exploration','side_nest','world_travel','world_life','world_memory','room','nest_menu','little_world','platform_play','platform_models') {
         $obj = "build/$unit.o"
         Invoke-PruneBuild 'g++.exe' ($flags + @('-c',"src/$unit.cpp",'-o',$obj))
         $core += $obj
@@ -50,7 +50,7 @@ try {
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/${unit}_test.cpp") + $core + @('-o',$target) + $libs)
             Invoke-PruneBuild ".\$target" @()
         }
-        foreach ($unit in 'terrain_graph_test','terrain_win_test','terrain_view_test','terrain_menu_test','rail_moves_test','playground_test','exploration_test','living_desktop_test','living_panels_test','interior_sensor_test','mark_rail_test','shell_geometry_test','interior_terrain_test','interior_desktop_test','interior_auto_test','contrast_edges_test','grid_cards_test','interior_motion_test','card_play_test','interior_popup_test') {
+        foreach ($unit in 'terrain_graph_test','terrain_win_test','terrain_view_test','terrain_menu_test','rail_moves_test','playground_test','exploration_test','living_desktop_test','living_panels_test','interior_sensor_test','mark_rail_test','shell_geometry_test','interior_terrain_test','interior_desktop_test','interior_auto_test','contrast_edges_test','grid_cards_test','interior_motion_test','card_play_test','interior_popup_test','platform_play_test') {
             $target = "build/$unit.exe"
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/$unit.cpp",'src/config.cpp') + $core + @('-o',$target) + $libs)
             Invoke-PruneBuild ".\$target" @()

@@ -4,6 +4,7 @@
 #include "night.h"
 
 namespace prune {
+namespace platform {struct Frame;}
 namespace life { struct Possession; }
 namespace sketch { struct Director; }
 // One reusable, non-interactive layer. Never creates a window in idle mode.
@@ -21,10 +22,11 @@ class Effect {
 public:
     ~Effect();
     bool record(const wchar_t* channel=L"Effect"){return capture_.open(channel);}
-    void bedtime(HWND owner,bool top,bool verify,const Night::Track& bed,Blocker p,Blocker z);
+    void bedtime(HWND owner,bool top,bool verify,const Night::Track& bed,Blocker p,Blocker z,int frame);
     void present(HWND owner,int x,int floor,int height,bool top,bool verify,
                  int id,float seconds,int side,Blocker prune,Blocker zy,bool wipe,bool orb);
     void life(HWND owner,bool top,bool verify,Blocker p,Blocker z,const life::Possession& prop,float phase);
+    void onShelf(HWND,bool,bool,Blocker,Blocker,const platform::Frame&);
     void play(HWND owner,bool top,bool verify,Blocker p,Blocker z,const sketch::Director& show);
     bool visible()const{return last_>=0;}
     bool behind(HWND front)const;

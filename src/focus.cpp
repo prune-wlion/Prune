@@ -234,7 +234,9 @@ void Badge::update(HWND parent,Dial value,double now,int x,int y,int petHeight,
     if(down&&down!=value.hot) release();
     value.pressed=down;
     enableButtons(value.hot!=0);
-    const bool refresh=!visible||w!=size.cx||height!=size.cy||oldAlpha!=alpha||
+    value.force=contactForce*(1-value.hover);
+    if(value.force>0)value.touch=std::clamp((contactX-dest.x)*barWidth/size.cx-value.shift,15.f,195.f);
+    const bool refresh=value.force!=dial.force||value.touch!=dial.touch||!visible||w!=size.cx||height!=size.cy||oldAlpha!=alpha||
         value.state!=dial.state||value.text!=dial.text||value.style!=dial.style||
         value.round!=dial.round||value.rest!=dial.rest||value.hover!=dial.hover||value.shift!=dial.shift||
         value.hot!=dial.hot||value.pressed!=dial.pressed||value.pause!=dial.pause||
