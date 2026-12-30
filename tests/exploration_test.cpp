@@ -1,0 +1,78 @@
+#include "exploration.h"
+#include <cassert>
+#include <iostream>
+using namespace prune;
+using namespace prune::terrain;
+int main(){
+    Character p,z;z.little=true;z.pos.crawler(true);Friendship f;
+    life::Life minds(139);
+    life::Context w{p,z,f};
+    for(int i:{0,1}){
+        auto& pos=w[i].pos;
+        pos.screens({{0,0,1600,960,96}});
+        pos.gravity(true);pos.restore(600+i*320,940,64,true);
+        minds.m[i].needs[life::Social]=.98f;
+    }
+    Snapshot s{{{{0,0,1600,1000},{0,0,1600,960},{0,960,1600,1000},96}},
+               {{11,1,{300,770,909,918},L"dummy"},{12,2,{1037,663,1530,902},L"other"}}};
+    Options o;
+    Graph graph;graph.build(s);
+    Exploration ai;
+    const double dt=1./30;
+    {
+        // A timed return must leave the landing recovery alone on the floor.
+        int shelf=nearest(graph,{500,770});
+        assert(ai.p.place(p.pos,s,graph,shelf,{500,770}));
+        ai.agent[0].away=61;
+        for(int j=0;j<85;++j)ai.update(dt,minds,w,s,graph,o);
+        assert(!ai.p.bound&&p.pos.grounded());
+        ai.reset(w);
+    }
+    int away[2]{},maxAway[2]{},interrupted=0,focus=0;
+    constexpr int hours=24;
+    for(int t=0;t<30*3600*hours;++t){
+        if(t%4500==1200||t%4500==1520){
+            if(t%4500==1200)s.windows[0].eligible=false;
+            else s.windows[0].eligible=true;
+            graph.build(s);
+            for(auto& e:ai.agent)e.dirty=true;
+            for(int i:{0,1}){
+                ai[i].refresh(w[i].pos,s,graph,o);
+                if(ai[i].freefall)++interrupted;
+            }
+        }
+        w.hour=(t/108000+12)%24;
+        w.focus=(t%24600>=22200);
+        if(t%239==0)minds.pulse();
+        ai.update(dt,minds,w,s,graph,o);
+        minds.tick(dt,w);
+        f.tick(dt,p,z,true,true,true,false,w.focus,true);
+        if(w.focus)++focus;
+        for(int i:{0,1}){
+            auto& a=w[i];auto& pos=a.pos;
+            pos.tick(dt);
+            a.motion.quiet(true);a.motion.tick(dt,0,0,false,0,0);
+            if(i)a.beanTick(dt,false,w.focus,false);
+            a.bounce.spin(!i);a.bounce.tick(pos,true,dt);
+            assert(std::isfinite(pos.vx())&&std::isfinite(pos.vy()));
+            assert(pos.y()<=965&&pos.y()>=0);
+            if(ai[i].bound){
+                assert(ai[i].flight()||ai[i].surface>=0);
+                if(!ai[i].flight())assert(ai[i].surface<int(graph.surfaces.size()));
+                maxAway[i]=std::max(maxAway[i],++away[i]);
+            }else away[i]=0;
+            assert(minds.m[i].memory.size()<=16);
+        }
+        if(t==17999)std::cout<<"10 minutes: "<<ai.agent[0].trips<<" / "<<ai.agent[1].trips<<std::endl;
+    }
+    unsigned met=0;
+    for(int i:{0,1}){
+        auto& a=ai.agent[i];met+=a.met;
+        std::cout<<(i?"zy":"Prune")<<" trips "<<a.trips<<", meetings "<<a.met<<", misses "<<a.misses
+                 <<", jumps "<<ai[i].legs[3]<<", corners "<<ai[i].legs[2]<<", longest excursion "<<maxAway[i]/30.<<"s\n";
+        assert(a.trips>=10&&maxAway[i]<30*180);
+    }
+    assert(met>0);
+    std::cout<<hours<<"h simulated, focus frames "<<focus<<", interrupted supports "<<interrupted
+             <<", life completions "<<minds.stats.completions<<", timeouts "<<minds.stats.timeouts<<"\n";
+}
