@@ -4,14 +4,16 @@
 #include "life.h"
 
 namespace prune::terrain {
-enum class Aim { New, Higher, Patrol, Neighbour, Visit, Wait, Leap, Rest, Follow, Look, Home, Hang, Crossing, KeepWatch, Side };
+enum class Aim { New, Higher, Patrol, Neighbour, Visit, Wait, Leap, Rest, Follow, Look, Home, Hang, Crossing, KeepWatch, Side,
+                 FeelRail, ClingSeam, Balance, VisitCard, ClimbCard, VisitPopup };
 const char* describe(Aim aim);
 struct Explorer {
     Aim aim=Aim::Look;
     double delay=0,away=0,scoutAt=0;
+    double gripLoad=0; // recovers only on a supported seat or after letting go
     unsigned trips=0,met=0,misses=0;
     struct Seen { Window window;std::uint64_t generation;double at; };
-    std::deque<Seen> seen;
+    std::deque<Seen> seen,felt;
     std::vector<std::uint64_t> reachable;
     Window from=0;
     std::uint64_t origin=0,opportunity=0;
@@ -26,10 +28,18 @@ struct Exploration {
     Explorer agent[2];
     Doorway doorway[2];
     Ride p{false},z{true};
+    struct Passage {
+        enum Phase { None, Call, Following, Below } phase=None;
+        Window host=0;
+        std::uint64_t source=0,destination=0;
+        double age=0,cooldown=0;
+        unsigned calls=0,joined=0,declined=0,broken=0;
+    } pass;
     Ride& operator[](int i){return i?z:p;}
     Exploration(){agent[0].delay=4.3;agent[1].delay=2.4;}
     void reset(life::Context w);
     void update(double dt,life::Life&, life::Context,const Snapshot&,const Graph&,const Options&,bool quiet=false);
     void choose(int,life::Life&, life::Context,const Snapshot&,const Graph&,const Options&);
+    void relay(double dt,life::Life&,life::Context,const Snapshot&,const Graph&,const Options&,bool active);
 };
 }

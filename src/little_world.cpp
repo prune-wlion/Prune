@@ -203,7 +203,7 @@ void Engine::greet(float dt){
     }
     float t=std::min(g.age,7.2f-g.age);
     n.edgeReach=smooth(t/.52f);
-    g.swing=smooth((t-.36f)/.55f);
+    g.swing=doorMotion::peek(g.age,7.2f);
 }
 void Engine::tick(float dt,Monitor m,bool focused,bool busy,bool full,bool automatic,bool pause){
     if(!enabled)return;
@@ -238,6 +238,17 @@ void Engine::tick(float dt,Monitor m,bool focused,bool busy,bool full,bool autom
         while(simulation>.0001){
             float q=float(std::min(simulation,.18));simulation-=q;
             life.tick(s,*lives,q);
+            notice.tick(q,s);
+            for(int i:{0,1}){
+                const auto& pet=s.pet[i];const auto& peer=s.pet[1-i];
+                bool nearPeer=peer.site==Inside&&std::abs(pet.worldY-peer.worldY)<50&&
+                    std::hypot(pet.x-peer.x,pet.depth-peer.depth)<145;
+                bool idle=s.autonomous&&!s.busy&&!s.focus&&pet.site==Inside&&!pet.intent&&pet.toy<0&&
+                    (pet.action==Idle||pet.action==Wait||pet.action==Lounge)&&touch[i]<=0&&
+                    s.weather==Clear&&!notice.watching(i,s)&&std::abs(n.inertia)<.09f;
+                feelings[i].tick(q,i,*lives,idle,peer.x<pet.x?-1:1,nearPeer,peer.action==Sleep,
+                    float(std::fmod(s.time*.97,6.283185)),s.hour,&feelings[1-i]);
+            }
         }
     }
     greet(dt);
@@ -291,9 +302,9 @@ void Engine::present(float dt){
             owner=i;target=j.swing;passing=tracked=true;
             break;
         }
-        if(n.view&&(a.site==Returning||(a.site==Leaving&&std::abs(a.x-doorFor(s).x)<105))){
-            if(owner<0)owner=i;
-            passing=true;target=1;
+        if(n.view&&(a.site==Returning||(a.site==Leaving&&(j.stage==Journey::Unlatch||j.swing>0)))){
+            owner=i;target=a.site==Returning?1.f:j.swing;passing=tracked=true;
+            break;
         }
     }
     if(!halt){
@@ -304,7 +315,7 @@ void Engine::present(float dt){
         // A second easing filter here would detach the handle and the
         // folds from the physical leaf. Use the motion solver's angle.
         if(tracked||(!n.view&&!passing))openDoor=target;
-        else openDoor+=std::clamp(target-openDoor,-2.65f*dt,4.6f*dt);
+        else openDoor=doorMotion::settle(openDoor,dt);
     }
     if(!halt){
         // Only the drawer can move the suspension point. The door and
@@ -481,7 +492,11 @@ void Engine::press(Pointer what,float x,float y){
     if(n.axis==1&&s.invitation&&n.drawer.level==2){invite(true);return;}
     if(n.view<2)return;
     if(page!=House)return;
-    if(room.tap(s,x,y,shell,furnitureScene,foreground))n.dirty=true;
+    if(room.tap(s,x,y,shell,furnitureScene,foreground)){
+        n.dirty=true;
+        // A radio knob or a photo in front of a shelf wins its own ray.
+        if(notice.hear(room.feedback,s))return;
+    }
     int k=toy(s,x,y),f=furnishing(s,x,y);
     auto pane=NestCamera(s).plane(x,y,-210);
     float wx=std::max(0.f,std::abs(pane.x-235)-20),wy=std::max(0.f,std::abs(pane.y-163)-40);
@@ -558,6 +573,12 @@ NestActor Engine::body(int i,Pose& b){
         hand.y+=.11f*r.lookY-.58f*vy;
     }
     if(!i&&a.toy<0)life.hand(s,hand);
+    FaceRig lids;
+    if(a.site==Inside&&a.toy<0&&a.play<0&&touch[i]<=0&&
+       (a.action==Idle||a.action==Wait||a.action==Lounge))
+        lids=feelings[i].take.apply(i,b,hand);
+    if(touch[i]<=0)notice.look(s,i,b,lids);
+    stage.eyelids(i,lids);
     if(a.site==Inside)petals.pet[i].react(i,b,hand,a.toy>=0,a.action==Sleep);
     float depth=a.depth;
     if(a.site==Inside&&a.play>=0&&(a.action==CozySolo||a.action==CozyPair)){
@@ -574,18 +595,16 @@ NestActor Engine::body(int i,Pose& b){
         }
     }
     auto& j=transit.route[i];
-    if(!i&&Transit::onThreshold(a)){
+    if(!i&&(Transit::onThreshold(a)||(a.site==Leaving&&j.stage==Journey::Unlatch))){
         // Handoff from the desktop hand to the actual knob in room space.
         // Undo the character shader's elastic offset while gripping it.
-        const float dir=j.fromX>216?-1.f:1.f;
-        float sn=std::sin(1.46f*j.swing),cs=std::cos(1.46f*j.swing);
-        float hold=1-smooth((j.t-.69f)/.29f);
-        float wrap=smooth((j.t-.105f)/.26f);
-        float along=97+26*std::sin(3.14159265f*wrap);
-        float side=-9*std::cos(3.14159265f*wrap);
-        float dx=j.fromX+dir*(along*sn+side*cs)-x,dz=-21+along*cs-side*sn-depth;
+        const bool leaving=a.site==Leaving;
+        float hold=leaving?smooth(j.t/.23f)*(1-smooth((j.t-.72f)/.27f)):1-smooth((j.t-.69f)/.29f);
+        float wrap=leaving?1.f:smooth((j.t-.105f)/.26f);
+        const auto contact=RoomDoor(leaving?j.landingX:j.fromX).knob(j.swing,wrap);
+        float dx=contact.x-x,dz=contact.y-depth;
         hand.x+=(2*dx/h-.52f*b.sway-b.bend-hand.x)*hold;
-        hand.y+=(2*(y-.5f*h-362)/h-2*b.lift-1.25f*b.stretch-hand.y)*hold;
+        hand.y+=(2*(y-.5f*h-RoomDoor::knobY)/h-2*b.lift-1.25f*b.stretch-hand.y)*hold;
         hand.z+=(2*dz/h-hand.z)*hold;
     }
     const bool walk=a.site==Leaving||Transit::onThreshold(a);
@@ -717,11 +736,15 @@ void Engine::drawHome(gd::Graphics& g){
         }
         auto& f=porchStage.nest(porch,leafMesh,empty,side,0,1,
             visitors[0].pose?&visitors[0]:nullptr,visitors[1].pose?&visitors[1]:nullptr,1);
-        if(reveal==0)std::memcpy(pixels,f.pixels,side*side*4);
+        // At a grazing angle the finite bevel and the two knobs would
+        // otherwise pop into view as soon as swing changes from zero.
+        const float visibility=smooth(swing/.078f);
+        if(reveal==0&&visibility>=1)std::memcpy(pixels,f.pixels,side*side*4);
         else {
-            int mix=int((1-reveal)*256);
+            int mix=int((1-reveal)*visibility*256);
             auto src=reinterpret_cast<const BYTE*>(f.pixels);
-            for(int j=0;j<side*side*4;++j)pixels[j]=BYTE((pixels[j]*(256-mix)+src[j]*mix)>>8);
+            int base=int(reveal*256);
+            for(int j=0;j<side*side*4;++j)pixels[j]=BYTE((pixels[j]*base+src[j]*mix)>>8);
         }
     }
     if(reveal<1)drawVine(travel,visiting);

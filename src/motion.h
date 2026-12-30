@@ -46,7 +46,14 @@ public:
     Pose pose() const { return current_; }
     Action action() const { return action_; }
     bool lively() const;
-    bool rested() const { return action_==Action::Sleep && age_>=napLength_; }
+    // Sample once on actual sleep onset (including deferred landings). Life
+    // supplies the context on its next tick. Standalone animation previews
+    // have no Mind, so they keep the original neutral range.
+    bool needsNapPlan() const { return action_==Action::Sleep && napLength_==0; }
+    float napRoll() const { return napRoll_; }
+    void planNap(float seconds) { if(needsNapPlan())napLength_=seconds; }
+    float napSeconds() const { return napLength_>0?napLength_:25.f+12.f*napRoll_; }
+    bool rested() const { return action_==Action::Sleep && age_>=napSeconds(); }
 
     static constexpr float sleepAfter = 300.0f;
 
@@ -54,7 +61,7 @@ private:
     Pose previous_, current_;
     Action action_ = Action::Idle;
     unsigned rng_;
-    float age_ = 0, quiet_ = 0, breath_ = 0, napLength_ = 0;
+    float age_ = 0, quiet_ = 0, breath_ = 0, napLength_ = 0, napRoll_ = 0;
     bool airborne_=false,pendingSleep_=false;
     float blinkIn_ = 0, tiltIn_ = 0, playIn_ = 0;
     float direction_ = 1, lean_ = 1;

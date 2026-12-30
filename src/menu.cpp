@@ -53,13 +53,15 @@ enum Command {
     Login=-20, FlagBase=-30, SelectBase=-40, TrackBase=-50,
     TerrainPage=-51, Climbing=-52, Movement=-53, ExcludeApps=-54, ExcludeWindows=-55,
     ShowTerrain=-56, ResetMovement=-57, PreviousList=-58, NextList=-59,
-    TerrainFlagBase=-70, TerrainTrackBase=-80, ExcludeBase=-90
+    InteriorWindows=-60, RevokeInterior=-61, AutoInterior=-62, ContrastEdges=-63,
+    TerrainFlagBase=-70, TerrainTrackBase=-80, ExcludeBase=-90,
+    DrawRailBase=-100, ClearRailsBase=-110
 };
 enum Icon { None, Watch, Pair, Spark, Hand, Pin, Bars, Play, Power,
             Gaze, Swirl, Crosshair, Sliders, Drop, ResetArrow,
             Leaf, Sphere, Arrow, Stop, Step, Pulse, Keyboard, Mouse, Ripple, Chrono, Sunrise,
-            Hills, Stairs, Apps, Panes, Grid, Home, MonitorIcon, Side, Under, Edges };
-enum Type { Row, Switch, Preset, Head, Key, Input, Primary, Secondary, Segments, Slider, Exclusion };
+            Hills, Stairs, Apps, Panes, Grid, Home, MonitorIcon, Side, Under, Edges, Ledge };
+enum Type { Row, Switch, Preset, Head, Key, Input, Primary, Secondary, Segments, Slider, Exclusion, RailTool };
 constexpr int presets[]={32,36,40,44, 48,52,56,60, 64,72,80,88, 96,104,112,128, 144,160,192,220};
 
 struct Toggle { const wchar_t* name; Icon icon; bool BeatOptions::*member; };
@@ -95,7 +97,10 @@ constexpr TerrainMeasure terrainTracks[]={
     {L"重力",&terrain::Options::gravity},{L"回弹力度",&terrain::Options::bounce},
     {L"zy 攀爬速度",&terrain::Options::climb}
 };
-constexpr int appRows=8,windowRows=6,terrainIncrement=5;
+constexpr int appRows=8,windowRows=6,interiorRows=5,terrainIncrement=5;
+constexpr float interiorHeight=56, interiorTop=115;
+bool drawRailTool(int id){return id>=DrawRailBase&&id<DrawRailBase+interiorRows;}
+bool clearRailTool(int id){return id>=ClearRailsBase&&id<ClearRailsBase+interiorRows;}
 constexpr const wchar_t* modes[]={L"同步",L"交替",L"自由"};
 constexpr const wchar_t* strengths[]={L"安静",L"标准",L"活泼"};
 constexpr float trackLeft=20,trackRight=208,segmentX=77.5f,segmentWidth=45;
@@ -105,7 +110,7 @@ bool slider(int id) {return id>=TrackBase&&id<TrackBase+int(std::size(tracks));}
 bool terrainFlag(int id) {return id>=TerrainFlagBase&&id<TerrainFlagBase+int(std::size(terrainFlags));}
 bool terrainSlider(int id) {return id>=TerrainTrackBase&&id<TerrainTrackBase+int(std::size(terrainTracks));}
 bool draggable(int id) {return id==SizeTrack||slider(id)||terrainSlider(id);}
-bool exclusionPage(int id) {return id==ExcludeApps||id==ExcludeWindows;}
+bool listMenu(int id) {return id==ExcludeApps||id==ExcludeWindows||id==InteriorWindows;}
 struct Range { int low,high,step; };
 Range sliderRange(int id) {
     if(id==SizeTrack)return {minSize,maxSize,1};
@@ -115,7 +120,7 @@ Range sliderRange(int id) {
 
 bool subpage(int id) {
     return id==Timer||id==Options||id==Sizes||id==BeatPage||id==Effects||id==Tuning||
-           id==TerrainPage||id==Climbing||id==Movement||exclusionPage(id);
+           id==TerrainPage||id==Climbing||id==Movement||listMenu(id);
 }
 
 struct Item {
@@ -272,6 +277,9 @@ struct Art {
         case Side: case Under: outline(Box(-5,-5,10,9),1.5f,color,1.2f);
             if(which==Side)edge(7.5f,-4,7.5f,3);else edge(-4,6.6f,4,6.6f);break;
         case Edges: for(int i:{-1,1})path({{i*3.f,-5},{i*6.f,-5},{i*6.f,5},{i*3.f,5}});break;
+        case Ledge: outline(Box(-7,-5.8f,14,11.6f),2,color,1.25f);
+            edge(-6.5f,-2.2f,6.5f,-2.2f);edge(-2.5f,-2.2f,-2.5f,5.4f);
+            disk(2,1.7f,1.55f,color);break;
         default:break;
         }
         g.Restore(state);
@@ -287,6 +295,16 @@ struct Popup {
     TerrainMenu desktop;
     terrain::Options exploration;
     terrain::AppList apps;
+    struct Grant {
+        menus::Track toggle,discovery,caption,marked;
+        terrain::Survey status=terrain::Survey::Off;
+        std::wstring previous,current;
+        unsigned found=0,kinds=0,rails=0;
+        bool blocked=false,automatic=false;
+    } grants[interiorRows];
+    menus::Track autoToggle,contrastToggle,legend;
+    int drawIndex=-1;
+    size_t grantsTotal=0;
     int listPage=0;
     bool debug;
     bool little, tray, saveFailed, verify;
@@ -334,10 +352,7 @@ struct Popup {
         :cfg(c),timer(f),watch(sw),beat(c.beat),onBeat(change),desktop(terrainMenu),
          exploration(c.terrain),apps(terrain::appList(exploration.excluded)),debug(desktop.debug),
          little(zy),tray(t),saveFailed(failed),verify(testing),
-         theme(zy?zyMenu:pruneMenu),minutes(std::clamp(lastMinutes,1,720)) {
-        for(const auto& w:desktop.snapshot.windows)
-            if(terrain::validApp(w.app))apps.emplace(w.app,false);
-    }
+         theme(zy?zyMenu:pruneMenu),minutes(std::clamp(lastMinutes,1,720)) {}
 
     int clockState() const {return little?watch.state():timer.state();}
     static double now() {
@@ -349,31 +364,109 @@ struct Popup {
     int sizeBase() const {return little?2000:200;}
     int lower() const {return page==Sizes?minSize:1;}
     int upper() const {return page==Sizes?maxSize:720;}
-    int listRows() const {return page==ExcludeApps?appRows:windowRows;}
+    int listRows() const {return page==ExcludeApps?appRows:page==InteriorWindows?interiorRows:windowRows;}
     int listSize() const {return int(page==ExcludeApps?apps.size():desktop.snapshot.windows.size());}
     int listPages() const {return (listSize()+listRows()-1)/listRows();}
-    void composeExclusions(float& y) {
-        if(desktop.fetch){
-            desktop.snapshot=desktop.fetch();
-            desktop.fetch={};
-            for(const auto& w:desktop.snapshot.windows)
-                if(terrain::validApp(w.app))apps.emplace(w.app,false);
+    bool offerInterior() const {
+        return desktop.interior&&desktop.setInterior&&desktop.clearInterior&&desktop.interiorCount&&
+               exploration.enabled&&cfg.gravity;
+    }
+    void syncGrants(bool snap=false) {
+        const auto count=desktop.interiorCount();
+        autoToggle.set(exploration.autoInterior?1.f:0.f,snap);
+        contrastToggle.set(exploration.contrastEdges?1.f:0.f,snap);
+        if(snap)legend.set(0,true);
+        for(auto& item:items) {
+            if(item.id==RevokeInterior)item.enabled=count!=0||exploration.autoInterior;
+            else if(item.type==RailTool){
+                // Items are ordered grant, draw, clear for each row. The two
+                // tools never share a hit box with the authorization toggle.
+                const bool draw=drawRailTool(item.id);
+                const auto& s=grants[item.id-(draw?DrawRailBase:ClearRailsBase)];
+                item.enabled=s.toggle.to>0&&(draw?
+                    desktop.drawRail&&s.status!=terrain::Survey::Waiting&&s.status!=terrain::Survey::Covered:
+                    desktop.clearRails&&s.rails);
+            } else if(item.type==Exclusion) {
+                int slot=item.id-ExcludeBase;
+                auto& state=grants[slot];
+                const auto& w=desktop.snapshot.windows[listPage*interiorRows+slot];
+                bool on=desktop.interior(w);
+                const bool automatic=on&&desktop.automatic&&desktop.automatic(w);
+                unsigned found=on&&desktop.interiorFound?desktop.interiorFound(w):0;
+                using Status=terrain::Survey;
+                auto status=!on?Status::Off:desktop.survey?desktop.survey(w):found?Status::Ready:Status::Checking;
+                unsigned kinds=found&&desktop.edgeKinds?desktop.edgeKinds(w):0;
+                unsigned rails=on&&desktop.railCount?desktop.railCount(w):0;
+                if(snap)state.blocked=!item.enabled;
+                item.enabled=on||!state.blocked;
+                if(snap||on!=item.checked||(on&&(found!=state.found||automatic!=state.automatic))||status!=state.status||
+                   kinds!=state.kinds||rails!=state.rails) {
+                    state.status=status;state.kinds=kinds;
+                    auto label=item.hint;
+                    switch(status){
+                    case Status::Checking:label=L"正在确认内沿…";break;
+                    case Status::Slow:label=L"响应慢，自动重试";break;
+                    case Status::Waiting:label=L"窗口暂不可见";break;
+                    case Status::Covered:label=L"请先露出窗口";break;
+                    case Status::OutsideOnly:label=rails?L"仅手绘内沿":L"仅外框，可画边";break;
+                    case Status::Incomplete:label=L"仅获部分结构";break;
+                    case Status::Opaque:label=rails?L"仅手绘内沿":L"未提供内沿";break;
+                    case Status::Ready:
+                        if(!found)label=L"内沿暂时不可用";
+                        else if(kinds){
+                            label.clear();
+                            auto add=[&](const wchar_t* name){if(!label.empty())label+=L" · ";label+=name;};
+                            if(kinds&terrain::Rail)add(L"上沿");
+                            if(kinds&(terrain::West|terrain::East))add(L"侧边");
+                            if(kinds&terrain::Lip)add(L"下沿");
+                        }
+                        break;
+                    default:break;
+                    }
+                    if(snap||label!=state.current){
+                        state.previous=state.current;state.current=std::move(label);
+                        state.caption.set(0,true);state.caption.set(1,snap);
+                    }
+                    state.toggle.set(on?1.f:0.f,snap);
+                    state.marked.set(rails?1.f:0.f,snap);
+                    state.rails=rails;
+                    if(snap||on) {
+                        state.automatic=automatic;
+                        state.discovery.set(found>0?1.f:0.f,snap);
+                        state.found=found;
+                    }
+                    item.checked=on;
+                    redraw();
+                }
+            }
+            if(!item.enabled) {
+                if(hot==item.id)hot=0;
+                if(key==item.id)key=0;
+            }
         }
-        const bool byApp=page==ExcludeApps;
-        title=byApp?L"排除应用":L"排除窗口";
-        y+=26;
+        if(grantsTotal!=count){grantsTotal=count;redraw();}
+    }
+    void composeList(float& y) {
+        const bool byApp=page==ExcludeApps,consent=page==InteriorWindows;
+        title=byApp?L"排除应用":consent?L"探索窗口内部":L"排除窗口";
+        if(consent){
+            items.push_back({Box(7,45,width-14,24),AutoInterior,L"自动跟随前台窗口",L"",Ledge,
+                             Switch,false,bool(desktop.change)});
+            items.push_back({Box(7,69,width-14,24),ContrastEdges,L"可见长线补识别",L"",Gaze,
+                             Switch,false,bool(desktop.change)});
+            y=interiorTop;
+        }else y+=26;
         const int start=listPage*listRows(),count=std::min(listRows(),listSize()-start);
-        const float row=byApp?rowHeight:44;
+        const float row=byApp?rowHeight:consent?interiorHeight:44;
         if(!count) {
             items.push_back({Box(7,y,width-14,row),0,byApp?L"暂无可选应用":L"暂无可选窗口",
                              L"",None,Row,false,false});
             y+=row;
-            return;
         }
         auto app=apps.begin();
         if(byApp)std::advance(app,start);
         for(int i=0;i<count;++i) {
-            Item item{Box(7,y,width-14,row),ExcludeBase+i,L"",L"",None,Exclusion,false,true};
+            Item item{Box(7,y,width-14,consent?27:row),ExcludeBase+i,L"",L"",None,Exclusion,false,true};
             if(byApp) {
                 item.name=app->first;
                 item.checked=app->second;
@@ -386,11 +479,30 @@ struct Popup {
                           std::to_wstring(r.width())+L" × "+std::to_wstring(r.height());
                 auto found=apps.find(w.app);
                 const bool inherited=found!=apps.end()&&found->second;
+                const bool excluded=desktop.excluded&&desktop.excluded(w);
                 if(inherited)item.hint=L"已排除整个应用";
-                item.enabled=!inherited&&bool(desktop.setExcluded);
-                item.checked=inherited||(desktop.excluded&&desktop.excluded(w));
+                if(consent) {
+                    item.name=w.app;
+                    if(!lstrcmpiW(w.app.c_str(),L"Code.exe"))item.name=L"VS Code";
+                    if(!lstrcmpiW(w.app.c_str(),L"msedge.exe"))item.name=L"Microsoft Edge";
+                    if(!lstrcmpiW(w.app.c_str(),L"chrome.exe"))item.name=L"Chrome";
+                    if(w.app.empty())item.name=L"未知应用";
+                    if(!inherited)item.hint=L"窗口 "+std::to_wstring(start+i+1)+L"    "+std::to_wstring(r.width())+L" × "+std::to_wstring(r.height());
+                    if(!inherited&&excluded)item.hint=L"已排除此窗口";
+                    else if(w.app.empty())item.hint=L"无法确认应用";
+                    item.enabled=!inherited&&!excluded&&!w.app.empty();
+                } else {
+                    item.enabled=!inherited&&bool(desktop.setExcluded);
+                    item.checked=inherited||excluded;
+                }
             }
+            if(consent&&item.name.size()>4&&!lstrcmpiW(item.name.c_str()+item.name.size()-4,L".exe"))
+                item.name.resize(item.name.size()-4);
             items.push_back(std::move(item));
+            if(consent){
+                items.push_back({Box(116,y+28,52,24),DrawRailBase+i,L"画边",L"",None,RailTool,false,false});
+                items.push_back({Box(171,y+28,44,24),ClearRailsBase+i,L"清除",L"",None,RailTool,false,false});
+            }
             y+=row;
         }
         if(listPages()>1) {
@@ -399,6 +511,12 @@ struct Popup {
             items.push_back({Box(16,y,60,30),PreviousList,L"上一页",L"",None,Secondary,false,listPage>0});
             items.push_back({Box(152,y,60,30),NextList,L"下一页",L"",None,Secondary,false,listPage+1<listPages()});
             y+=36;
+        }
+        if(consent) {
+            lines.push_back(y+2);
+            items.push_back({Box(133,y+8,79,29),RevokeInterior,L"全部撤销",L"",None,Secondary,false,false});
+            y+=40;
+            syncGrants(true);
         }
     }
 
@@ -489,6 +607,11 @@ struct Popup {
             divider();
             add(ShowTerrain,Grid,L"地形调试层",Switch,false,L"本次",bool(desktop.showDebug));
             add(ResetTerrainPosition,Home,L"返回默认桌面位置",Row,false,L"两只一起");
+            if(offerInterior()) {
+                items.push_back({Box(7,y,width-14,30),InteriorWindows,L"探索窗口内部",
+                                 exploration.autoInterior?L"自动":L"手动",Ledge,Row,false,true});
+                if(exploration.autonomous&&!cfg.roam)items[1].hint=L"需自主玩耍";
+            }
             y+=30;
             break;
         case Climbing:
@@ -507,7 +630,7 @@ struct Popup {
             add(ResetMovement,ResetArrow,L"恢复运动默认值");
             y+=30;
             break;
-        case ExcludeApps:case ExcludeWindows:composeExclusions(y);break;
+        case ExcludeApps:case ExcludeWindows:case InteriorWindows:composeList(y);break;
         case Sizes: {
             title=little?L"zy 的大小":L"Prune 的大小";
             y+=29;
@@ -580,8 +703,35 @@ struct Popup {
     bool checked(const Item& item) const {
         if(flag(item.id))return beat.*flags[item.id-FlagBase].member;
         if(terrainFlag(item.id))return exploration.*terrainFlags[item.id-TerrainFlagBase].member;
+        if(item.id==AutoInterior)return exploration.autoInterior;
+        if(item.id==ContrastEdges)return exploration.contrastEdges;
         if(item.id==ShowTerrain)return debug;
         return item.checked;
+    }
+    // Show the window's position on a miniature desktop. The outline is
+    // made from display and window rectangles alone, never window contents.
+    void locator(Art& art,int slot,float y,Ink ink) const {
+        const auto& r=desktop.snapshot.windows[listPage*interiorRows+slot].rect;
+        const auto& screens=desktop.snapshot.displays;
+        if(screens.empty()){art.icon(Ledge,28,y,ink);return;}
+        auto bounds=screens.front().screen;
+        for(const auto& d:screens){
+            bounds.left=std::min(bounds.left,d.screen.left);
+            bounds.right=std::max(bounds.right,d.screen.right);
+            bounds.top=std::min(bounds.top,d.screen.top);
+            bounds.bottom=std::max(bounds.bottom,d.screen.bottom);
+        }
+        float unit=std::min(26.f/std::max(1,bounds.width()),17.f/std::max(1,bounds.height()));
+        float x0=28-.5f*bounds.width()*unit,y0=y-.5f*bounds.height()*unit;
+        for(const auto& d:screens){
+            const auto& s=d.screen;
+            art.outline(Box(x0+(s.left-bounds.left)*unit,y0+(s.top-bounds.top)*unit,
+                            std::max(2.f,s.width()*unit),std::max(2.f,s.height()*unit)),1,theme.track,.9f);
+            int l=std::max(r.left,s.left),t=std::max(r.top,s.top);
+            int w=std::min(r.right,s.right)-l,h=std::min(r.bottom,s.bottom)-t;
+            if(w>0&&h>0)art.tile(Box(x0+(l-bounds.left)*unit+1,y0+(t-bounds.top)*unit+1,
+                                    std::max(2.f,w*unit-2),std::max(2.f,h*unit-2)),1,ink);
+        }
     }
     int hit(LPARAM lp) const {
         float x=GET_X_LPARAM(lp)/scale,y=GET_Y_LPARAM(lp)/scale;
@@ -596,6 +746,29 @@ struct Popup {
         const Ink fg=!item.enabled?theme.disabled:theme.text;
         const Ink accent=!item.enabled?theme.rule:(page==Timer||id==Timer)?theme.timer:theme.accent;
         const Ink hover=pressed==id?theme.pressed:theme.hover;
+        if(item.type==RailTool){
+            const bool draw=drawRailTool(id);
+            const Grant& state=grants[id-(draw?DrawRailBase:ClearRailsBase)];
+            const float t=draw?state.toggle.value():state.marked.value();
+            if(t<=0)return;
+            const auto base=menus::lerp32(theme.surface,theme.highlight,unsigned(state.toggle.value()*170));
+            const auto mix=[&](Ink end){return menus::lerp32(base,end,unsigned(t*256));};
+            const auto ink=mix(!item.enabled?theme.disabled:draw?theme.accent:theme.muted);
+            const float dy=3*(1-t);
+            b.Y+=dy;
+            y+=dy;
+            art.tile(b,7,mix(over?hover:draw?theme.field:base));
+            if(key==id)art.outline(b,7,theme.text);
+            if(draw){
+                // The tip glides along the same edge the owner can trace.
+                const float start=b.X+7,tip=start+3*t;
+                art.line(start,y+5,start+10*t,y+5,ink,1.15f);
+                art.line(tip,y+2,tip+6,y-4,ink,2.35f);
+                art.line(tip-1.1f,y+3.1f,tip,y+2,ink);
+            }
+            art.text(item.name,x+(draw?7.f:0),y,11.3f,ink,StringAlignmentCenter,draw);
+            return;
+        }
         if(item.type==Segments) {
             const int selectedIndex=beat.*selections[id-SelectBase].member;
             art.text(item.name,17,y,item.name.size()>4?11.4f:12.7f,fg);
@@ -667,15 +840,43 @@ struct Popup {
             if(item.type==Key) {
                 art.line(x-5,y,x+5,y,fg,1.5f);
                 if(id==Plus) art.line(x,y-5,x,y+5,fg,1.5f);
-            } else art.text(item.name,x,y,13,start?theme.onAccent:theme.text,StringAlignmentCenter,start);
+            } else art.text(item.name,x,y,id==RevokeInterior?12:13,start?theme.onAccent:fg,StringAlignmentCenter,start);
             if(over&&key==id)art.outline(b,7,theme.text);
             return;
+        }
+        if(item.type==Exclusion&&page==InteriorWindows){
+            const auto amount=grants[id-ExcludeBase].toggle.value();
+            if(amount>0)art.tile(Box(b.X,b.Y,b.Width,interiorHeight-1),8,
+                menus::lerp32(theme.surface,theme.highlight,unsigned(amount*170)));
         }
         if(over) art.tile(Box(b.X,b.Y+.5f,b.Width,b.Height-1),7,hover);
         if(item.icon!=None) art.icon(item.icon,25,y,!item.enabled?fg:
                                       over||id==Timer||id==Focus25?accent:theme.muted);
         if(item.type==Exclusion) {
-            if(item.hint.empty())art.clipped(item.name,Box(17,b.Y,161,b.Height),12.9f,fg);
+            if(page==InteriorWindows) {
+                int slot=id-ExcludeBase;
+                const auto& state=grants[slot];
+                float t=state.toggle.value();
+                float discovered=std::max(state.discovery.value(),state.marked.value());
+                const auto ink=menus::lerp32(theme.muted,theme.accent,unsigned(discovered*t*256));
+                locator(art,slot,y+10*(1-t),item.enabled?ink:theme.off);
+                const float held=(state.rails?57.f:36.f)+(state.automatic?31.f:0.f);
+                if(t>0&&desktop.interiorFound) {
+                    auto label=state.rails?L"手绘 "+std::to_wstring(state.rails)+L"/6":
+                        state.found?std::to_wstring(state.found)+L" 处":
+                        state.status==terrain::Survey::Checking?L"···":L"—";
+                    if(state.automatic)label=state.found||state.rails?L"自动 · "+label:L"自动";
+                    auto tint=menus::lerp32(over?hover:theme.surface,ink,unsigned(t*256));
+                    art.text(label,178,y+3-3*t,10.5f,tint,StringAlignmentFar);
+                }
+                art.clipped(item.name,Box(48,b.Y+3*(1-t),134-t*held,b.Height),12.7f,fg);
+                const auto k=state.caption.value();
+                const float left=48-32*t,top=b.Y+27+3*t;
+                if(k<.5f)art.clipped(state.previous,Box(left,top-5*k,164-66*t,20),10.85f,
+                    menus::lerp32(theme.muted,theme.surface,unsigned(512*k)));
+                else art.clipped(state.current,Box(left,top+5*(1-k),164-66*t,20),10.85f,
+                    menus::lerp32(theme.surface,theme.muted,unsigned(512*(k-.5f))));
+            } else if(item.hint.empty())art.clipped(item.name,Box(17,b.Y,161,b.Height),12.9f,fg);
             else {
                 art.clipped(item.name,Box(17,b.Y+2,161,21),12.7f,fg);
                 art.clipped(item.hint,Box(17,b.Y+22,161,19),11.3f,theme.muted);
@@ -688,8 +889,12 @@ struct Popup {
         }
         if(item.type==Switch||item.type==Exclusion) {
             const bool on=checked(item);
-            art.tile(Box(width-42,y-6.7f,24,13.4f),6.7f,on?accent:theme.off);
-            art.disk(width-(on?24.8f:35.2f),y,4.65f,on?theme.onAccent:theme.offThumb);
+            float t=id==AutoInterior?autoToggle.value():id==ContrastEdges?contrastToggle.value():
+                page==InteriorWindows?grants[id-ExcludeBase].toggle.value():float(on);
+            auto mix=[t](Ink a,Ink b){return menus::lerp32(a,b,unsigned(t*256));};
+            const bool blocked=!item.enabled&&page==InteriorWindows;
+            art.tile(Box(width-42,y-6.7f,24,13.4f),6.7f,mix(blocked?theme.rule:theme.off,accent));
+            art.disk(width-35.2f+10.4f*t,y,4.65f,mix(blocked?theme.disabled:theme.offThumb,theme.onAccent));
             if(item.type==Exclusion)return;
         }
         if(little&&id==Timer&&watch.active()) {
@@ -743,7 +948,7 @@ struct Popup {
                     page==Effects?L"每项效果都可独立开关":L"拖动或滚轮调整，每格 5%";
                 art.text(hint,width*.5f,height-21,11.5f,reset?theme.accent:theme.muted,StringAlignmentCenter);
             }
-            if(page==TerrainPage||page==Climbing||page==Movement) {
+            if((page==TerrainPage&&!offerInterior())||page==Climbing||page==Movement) {
                 const bool reset=restoredUntil>GetTickCount64();
                 const wchar_t* hint=reset?L"运动参数已恢复默认值":
                     page==Movement?L"拖动或滚轮调整，每格 5%":
@@ -754,18 +959,46 @@ struct Popup {
                     L"Prune 和 zy 共用这些设置";
                 art.text(hint,width*.5f,height-21,11.5f,reset?theme.accent:theme.muted,StringAlignmentCenter);
             }
-            if(exclusionPage(page)) {
-                art.text(page==ExcludeApps?L"开启后排除该应用的所有窗口":L"按前后顺序排列，窗口关闭即失效",
-                         16,60,11.5f,theme.muted);
+            if(listMenu(page)) {
+                if(page==InteriorWindows) {
+                    // Share one line between the privacy note and the colour
+                    // key. Keep the window list stationary as previews change.
+                    const float t=legend.value();
+                    if(t<.5f) {
+                        const bool automatic=(key?key:hot)==AutoInterior;
+                        const auto note=automatic?(exploration.autoInterior?
+                            L"可单独关闭窗口探索或排除应用":L"手动选择要探索的窗口"):
+                            exploration.contrastEdges?L"仅在本机稀疏采样前台窗口像素":
+                            L"仅使用窗口几何，不采样像素";
+                        art.text(note,16,103-4*t,11.3f,
+                            menus::lerp32(theme.muted,theme.surface,unsigned(512*t)));
+                    } else {
+                        const float y=103+4*(1-t);
+                        auto tint=[&](Ink c){return menus::lerp32(theme.surface,c,unsigned(512*(t-.5f)));};
+                        art.text(L"悬停预览",16,y,11.3f,tint(theme.muted));
+                        art.line(76,y,87,y,tint(little?0xff318976:0xff77edc1),2.4f);
+                        art.text(L"站立",92,y,11.3f,tint(theme.text));
+                        art.line(128,y,139,y,tint(little?0xff9653a0:0xffeabaff),2.4f);
+                        art.text(L"攀爬或悬挂",144,y,11.3f,tint(theme.text));
+                    }
+                    art.text(L"已开启 "+std::to_wstring(grantsTotal)+L" 个窗口",16,height-25.5f,12,
+                             grantsTotal?theme.accent:theme.muted);
+                } else art.text(page==ExcludeApps?L"开启后排除该应用的所有窗口":L"按前后顺序排列，窗口关闭即失效",
+                                16,60,11.5f,theme.muted);
                 if(listPages()>1)
                     art.text(std::to_wstring(listPage+1)+L" / "+std::to_wstring(listPages()),
-                             width*.5f,height-29,12,theme.muted,StringAlignmentCenter,false,true);
+                             width*.5f,height-(page==InteriorWindows?69:29),12,theme.muted,StringAlignmentCenter,false,true);
             }
             for(const auto& item:items) paintItem(art,item);
         }
         damaged=false;
     }
-    bool moving() const {return reveal.motion(!closing)||slide<1;}
+    bool moving() const {
+        if(page==InteriorWindows&&(autoToggle.t<1||contrastToggle.t<1||legend.t<1))return true;
+        if(page==InteriorWindows)for(const auto& grant:grants)
+            if(grant.toggle.t<1||grant.discovery.t<1||grant.caption.t<1||grant.marked.t<1)return true;
+        return reveal.motion(!closing)||slide<1;
+    }
     float currentHeight() const {return menus::mix(sourceHeight,height,menus::ease(slide));}
     void foreground(DWORD* dst,int w,int h,float x=0,float y=0,float z=1){
         float t=menus::ease(slide),dx=direction*14*scale*z;
@@ -830,6 +1063,17 @@ struct Popup {
         const float dt=float(std::clamp(stamp-lastFrame,0.,.032));
         if(!damaged&&(!moving()||dt<.006f))return;
         lastFrame=stamp;
+        if(page==InteriorWindows){
+            damaged|=autoToggle.advance(dt);
+            damaged|=contrastToggle.advance(dt);
+            damaged|=legend.advance(dt);
+        }
+        if(page==InteriorWindows)for(auto& grant:grants) {
+            damaged|=grant.toggle.advance(dt);
+            damaged|=grant.discovery.advance(dt);
+            damaged|=grant.caption.advance(dt);
+            damaged|=grant.marked.advance(dt);
+        }
         reveal.advance(!closing,dt);
         slide=menus::unit(slide+dt/.176f);
         if(slide==1)leaving.reset();
@@ -849,7 +1093,7 @@ struct Popup {
         // Child pages can now be taller than the compact home page. Keep
         // the same scale and shift just enough to clear the taskbar.
         bottom=r.bottom-3;
-        constexpr float tallest=405; // BeatPage
+        constexpr float tallest=interiorTop+interiorRows*interiorHeight+90;
         scale=std::min({dx/96.f,(r.right-r.left-8)/width,(r.bottom-r.top-8)/tallest});
         const int w=int(std::lround(width*scale)),h=int(std::lround(height*scale));
         const int pad=int(3*scale);
@@ -874,8 +1118,20 @@ struct Popup {
         parentPage=dest==Sizes&&page==Options?Options:
                    dest==Effects||dest==Tuning?BeatPage:
                    dest==TerrainPage?Options:
-                   dest==Climbing||dest==Movement||exclusionPage(dest)?TerrainPage:0;
+                   dest==Climbing||dest==Movement||listMenu(dest)?TerrainPage:0;
         listPage=0;
+        // Refresh on entry only. Reordering a list as its windows change
+        // could turn a click into consent for the wrong window.
+        if(listMenu(dest)){
+            if(desktop.fetch)desktop.snapshot=desktop.fetch();
+            auto& windows=desktop.snapshot.windows;
+            windows.erase(std::remove_if(windows.begin(),windows.end(),[](const auto& w){
+                return w.interior!=terrain::Interior::None;
+            }),windows.end());
+            apps=terrain::appList(exploration.excluded);
+            for(const auto& w:desktop.snapshot.windows)
+                if(terrain::validApp(w.app))apps.emplace(w.app,false);
+        }
         restoredUntil=0;
         if(dest==Sizes||(dest==Timer&&!little))digits=std::to_wstring(dest==Sizes?currentSize():minutes);
         compose(dest);
@@ -926,16 +1182,39 @@ struct Popup {
     }
     void turnList(int delta) {
         const int dest=listPage+delta;
-        if(!exclusionPage(page)||dest<0||dest>=listPages())return;
+        if(!listMenu(page)||dest<0||dest>=listPages())return;
+        if(page==InteriorWindows)rememberPage(delta<0);
         listPage=dest;
         compose(page);
         redraw();
     }
-    void toggleExclusion(int id) {
+    void toggleEntry(int id) {
         const int index=listPage*listRows()+id-ExcludeBase;
         if(index>=listSize())return;
         for(auto& item:items)if(item.id==id&&item.enabled) {
-            if(page==ExcludeApps) {
+            if(page==InteriorWindows) {
+                // Never authorize from a click on a row still sliding in.
+                if(slide<1||reveal.phase<1)return;
+                const auto& w=desktop.snapshot.windows[index];
+                // The owner may have followed a different foreground window
+                // since the last timer tick. Do not invert a stale switch.
+                if(item.checked!=desktop.interior(w)){syncGrants();return;}
+                const bool grant=!item.checked;
+                desktop.setInterior(w,grant);
+                syncGrants();
+                if(grant&&!item.checked){
+                    item.hint=L"未授权，请重开菜单";
+                    auto& state=grants[id-ExcludeBase];
+                    state.blocked=true;
+                    state.previous=state.current;
+                    state.current=item.hint;
+                    state.caption.set(0,true);
+                    state.caption.set(1);
+                    item.enabled=false;
+                    hot=key=0;
+                }
+                redraw();
+            } else if(page==ExcludeApps) {
                 auto& app=std::next(apps.begin(),index)->second;
                 app=!app;
                 item.checked=app;
@@ -980,15 +1259,39 @@ struct Popup {
         } else adjust(pressed,n);
     }
     void activate(int id) {
+        if(page==InteriorWindows&&(drawRailTool(id)||clearRailTool(id))){
+            if(slide<1||reveal.phase<1)return;
+            const bool draw=drawRailTool(id);
+            const int slot=id-(draw?DrawRailBase:ClearRailsBase);
+            const int index=listPage*interiorRows+slot;
+            if(index>=listSize())return;
+            syncGrants();
+            const auto& state=grants[slot];
+            if(state.toggle.value()<1||(!draw&&state.marked.value()<1))return;
+            if(std::none_of(items.begin(),items.end(),
+               [id](const auto& item){return item.id==id&&item.enabled;}))return;
+            if(draw){
+                drawIndex=index;
+                finish();
+            }else{
+                desktop.clearRails(desktop.snapshot.windows[index]);
+                syncGrants();
+            }
+            return;
+        }
         if(subpage(id)) {go(id);return;}
         if(terrainFlag(id)) {
             auto& value=exploration.*terrainFlags[id-TerrainFlagBase].member;
             value=!value;
             terrainChanged();
+            if(page==TerrainPage) {
+                const int selected=key,hovered=hot;
+                compose(page);key=selected;hot=hovered;
+            }
             return;
         }
-        if(exclusionPage(page)&&id>=ExcludeBase&&id<ExcludeBase+listRows()) {
-            toggleExclusion(id);
+        if(listMenu(page)&&id>=ExcludeBase&&id<ExcludeBase+listRows()) {
+            toggleEntry(id);
             return;
         }
         if(flag(id)) {
@@ -1006,6 +1309,23 @@ struct Popup {
         case Back:go(parentPage);break;
         case PreviousList:turnList(-1);break;
         case NextList:turnList(1);break;
+        case AutoInterior:case ContrastEdges:
+            if(slide<1||reveal.phase<1||!desktop.change)break;
+            if(id==AutoInterior)exploration.autoInterior=!exploration.autoInterior;
+            else exploration.contrastEdges=!exploration.contrastEdges;
+            terrainChanged();
+            syncGrants();
+            break;
+        case RevokeInterior:
+            if(slide<1||reveal.phase<1||(!exploration.autoInterior&&!desktop.interiorCount()))break;
+            // Stop automatic discovery first, including when the current
+            // foreground window is excluded and there are no grants yet.
+            exploration.autoInterior=false;
+            terrainChanged();
+            desktop.clearInterior();
+            syncGrants();
+            redraw();
+            break;
         case ShowTerrain:
             debug=!debug;
             if(desktop.showDebug)desktop.showDebug(debug);
@@ -1136,6 +1456,7 @@ struct Popup {
             return 0;
         }
         case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:
+            if(page==InteriorWindows&&(slide<1||reveal.phase<1)){pressed=0;return 0;}
             pressed=hit(lp);key=0;
             if(draggable(pressed)) {
                 hot=pressed;
@@ -1144,6 +1465,12 @@ struct Popup {
                 return 0;
             }
             if(!pressed) {
+                // A status caption or the space between the two tools is
+                // passive. Never convert an imprecise tool tap to a revoke.
+                if(page==InteriorWindows&&GET_X_LPARAM(lp)>=0&&GET_X_LPARAM(lp)<pixels(width)&&
+                   GET_Y_LPARAM(lp)>=pixels(interiorTop)&&
+                   GET_Y_LPARAM(lp)<pixels(interiorTop+interiorRows*interiorHeight)&&
+                   GET_Y_LPARAM(lp)<pixels(height))return 0;
                 for(auto& item:items)
                     if(!item.enabled&&item.box.Contains(GET_X_LPARAM(lp)/scale,GET_Y_LPARAM(lp)/scale))
                         return 0;
@@ -1164,12 +1491,15 @@ struct Popup {
         case WM_MOUSEWHEEL:
             if((page==Sizes&&!pressed)||(page==Timer&&(editing||hot==Edit||hot==Minus||hot==Plus)))
                 step(GET_WHEEL_DELTA_WPARAM(wp)>0?1:-1);
-            else if(!pressed&&exclusionPage(page))turnList(GET_WHEEL_DELTA_WPARAM(wp)>0?-1:1);
+            else if(!pressed&&listMenu(page))turnList(GET_WHEEL_DELTA_WPARAM(wp)>0?-1:1);
             else if(!pressed)nudge(hot?hot:key,GET_WHEEL_DELTA_WPARAM(wp)>0?1:-1);
             return 0;
-        case WM_KEYDOWN:keyboard(wp);return 0;
+        case WM_KEYDOWN:
+            if(page==InteriorWindows&&(wp==VK_RETURN||wp==VK_SPACE)&&(lp&(1L<<30)))return 0;
+            keyboard(wp);return 0;
         case WM_CHAR:character(wchar_t(wp));return 0;
         case WM_TIMER:
+            if(page==InteriorWindows)syncGrants();
             if(restoredUntil&&GetTickCount64()>=restoredUntil) {restoredUntil=0;redraw();}
             if(editing&&!selected)blink=!blink;
             if((editing&&!selected)||(clockState()==1&&(page==0||page==Timer)))redraw();
@@ -1229,6 +1559,18 @@ struct Popup {
             if(!alive())break;
             DWORD delay=pump();
             if(!alive())break;
+            if(desktop.preview) {
+                const terrain::WindowInfo* target=nullptr;
+                if(!closing&&page==InteriorWindows&&slide>=1) {
+                    int id=key?key:hot;
+                    int slot=id-(drawRailTool(id)?DrawRailBase:clearRailTool(id)?ClearRailsBase:ExcludeBase);
+                    int index=listPage*interiorRows+slot;
+                    if(slot>=0&&slot<interiorRows&&index<int(desktop.snapshot.windows.size()))
+                        target=&desktop.snapshot.windows[index];
+                }
+                if(page==InteriorWindows&&!closing)legend.set(target?1.f:0.f);
+                if(desktop.preview(window,target))delay=std::min<DWORD>(delay,16);
+            }
             if(!closing&&clockState()!=state) {
                 state=clockState();
                 refreshStatus();
@@ -1257,6 +1599,10 @@ struct Popup {
         if(GetForegroundWindow()==window&&previous&&IsWindow(previous))
             SetForegroundWindow(previous);
         if(IsWindow(window))DestroyWindow(window);
+        if(drawIndex>=0&&closing&&reveal.phase==0&&IsWindow(owner)&&int(desktop.snapshot.windows.size())>drawIndex){
+            const auto& target=desktop.snapshot.windows[drawIndex];
+            if(desktop.interior(target))desktop.drawRail(target);
+        }
         return result;
     }
 };

@@ -3,6 +3,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <cstddef>
 #include <functional>
 #include "terrain_types.h"
 
@@ -23,6 +24,23 @@ struct TerrainMenu {
     std::function<bool(const terrain::WindowInfo&)> excluded;
     std::function<void(const terrain::WindowInfo&,bool)> setExcluded;
     std::function<terrain::Snapshot()> fetch;
+    // Session permissions are separate from persistent app exclusions. An
+    // offer refers to one real top-level HWND and its captured generation.
+    std::function<bool(const terrain::WindowInfo&)> interior;
+    std::function<void(const terrain::WindowInfo&,bool)> setInterior;
+    std::function<void()> clearInterior;
+    // Session-wide, including other pages and currently hidden windows.
+    std::function<std::size_t()> interiorCount;
+    // Passive count from the last published terrain, never a fresh survey.
+    std::function<unsigned(const terrain::WindowInfo&)> interiorFound;
+    std::function<terrain::Survey(const terrain::WindowInfo&)> survey;
+    std::function<unsigned(const terrain::WindowInfo&)> edgeKinds;
+    // Marking starts after the popup gives up both focus and capture.
+    std::function<void(const terrain::WindowInfo&)> drawRail;
+    std::function<void(const terrain::WindowInfo&)> clearRails;
+    std::function<unsigned(const terrain::WindowInfo&)> railCount;
+    std::function<bool(HWND,const terrain::WindowInfo*)> preview{};
+    std::function<bool(const terrain::WindowInfo&)> automatic{};
 };
 // Called on the owner thread. pump advances the normal animation clock
 // and returns the timeout in milliseconds until the next update.

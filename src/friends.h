@@ -691,7 +691,7 @@ struct Friendship {
                 approach(dt,p,q,still,dir);
                 aboveQ=std::clamp(float(q.pos.y()-p.pos.y())/q.pos.height(),0.f,1.f);
             } else if(scene==Withdraw){
-                // When a wipe is cut short the bodies are still touching.
+                // A close-up gesture was interrupted while still touching.
                 // Keep both facing the contact and let the real gait release
                 // that contact before either one can start a new routine.
                 if(!pair||!gravity||p.pos.dragging()||q.pos.dragging()||time>2.0f)stop();

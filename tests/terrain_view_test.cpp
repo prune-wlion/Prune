@@ -1,5 +1,6 @@
 #include "terrain_win.h"
 #include "terrain_view.h"
+#include "rail_preview.h"
 #include <cassert>
 #include <iostream>
 using namespace prune::terrain;
@@ -22,6 +23,21 @@ int main(){
     assert(before==GetForegroundWindow());
     overlay.enabled=false;overlay.show(nullptr,win.snapshot(),g,marks,20,true);
     assert(!IsWindow(w));
+    RailPreview preview;
+    Snapshot model;model.displays.push_back({{-1920,0,0,1080},{-1920,0,0,1040},{},144});
+    Graph graph;
+    graph.surfaces.push_back({5,1,0,Kind::Shelf,{-450,670},{-180,670},false,{},Interior::Divider,7});
+    graph.surfaces.push_back({5,1,0,Kind::Left,{-450,670},{-450,850},true,{},Interior::Divider,7});
+    SetEnvironmentVariableW(L"PRUNE_OFFSCREEN",L"1");
+    for(int frame=0;frame<30;++frame)assert(preview.draw(nullptr,7,model,graph,1+frame*.02,true));
+    auto line=FindWindowW(L"Static",L"Prune.Edges");
+    assert(line&&IsWindowVisible(line));
+    auto style=GetWindowLongW(line,GWL_EXSTYLE);
+    assert((style&WS_EX_TRANSPARENT)&&(style&WS_EX_NOACTIVATE)&&(style&WS_EX_LAYERED));
+    RECT r{};GetWindowRect(line,&r);assert(r.left<0&&r.top>=660);
+    for(int frame=0;frame<20;++frame)preview.draw(nullptr,0,model,graph,2+frame*.02,true);
+    assert(!IsWindowVisible(line)&&before==GetForegroundWindow());
+    preview.close();assert(!IsWindow(line));
     auto delta=int(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS))-int(initial);
     assert(delta<4);
     std::cout<<"overlay on/off, click-through and activation checks passed. GDI delta "<<delta<<"; monitors "<<win.snapshot().displays.size()<<"; hooks "<<win.stats().hooks<<"\n";

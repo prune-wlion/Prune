@@ -22,9 +22,9 @@ try {
         Invoke-PruneBuild $fxc @('/nologo','/O3','/T',$stage,'/E',$entry,'/Fh',"build/$entry.h",'/Vn',$entry,'assets/props.hlsl')
     }
     $flags = @('-std=c++17','-O2','-Wall','-Wextra','-DNOMINMAX','-DUNICODE','-D_UNICODE','-D_WIN32_WINNT=0x0A00','-Isrc','-Ibuild','-static')
-    $libs = @('-ld3d11','-lgdi32','-luser32','-lshell32','-lole32','-luuid','-lgdiplus','-ladvapi32','-lcomctl32','-lshcore','-ldwmapi')
+    $libs = @('-ld3d11','-lgdi32','-luser32','-lshell32','-lole32','-loleacc','-loleaut32','-luuid','-lgdiplus','-ladvapi32','-lcomctl32','-lshcore','-ldwmapi')
     $core = @()
-    foreach ($unit in 'model','motion','renderer','placement','octopus','focus','dial','menu','startup','dust','effect','secret','nature','tricks','ink','ripple','nightcap','cushion','life','life_lab','signals','life_props','terrain_win','terrain_graph','terrain_view','playground','exploration','side_nest','world_travel','world_life','world_memory','room','nest_menu','little_world') {
+    foreach ($unit in 'model','motion','renderer','expression_score','sketch_director','placement','octopus','focus','dial','menu','startup','dust','effect','secret','nature','tricks','ink','ripple','nightcap','cushion','life','life_lab','signals','life_props','shell_geometry','mark_rail','interior_sensor','interior_terrain','terrain_win','terrain_graph','terrain_view','playground','exploration','side_nest','world_travel','world_life','world_memory','room','nest_menu','little_world') {
         $obj = "build/$unit.o"
         Invoke-PruneBuild 'g++.exe' ($flags + @('-c',"src/$unit.cpp",'-o',$obj))
         $core += $obj
@@ -45,15 +45,20 @@ try {
         }
         Invoke-PruneBuild 'g++.exe' ($flags + @('tests/friends_test.cpp','build/motion.o','build/placement.o','-o','build/friends_test.exe'))
         Invoke-PruneBuild '.\build\friends_test.exe' @()
-        foreach ($unit in 'dust','secret_pair','secret','ripple','beat','solo_moves','pair_moves','moods','pointer_path','nightcap','cushion','stopwatch','startup','signals','life_props','continuity','territory','toy_play') {
+        foreach ($unit in 'dust','secret_pair','secret','ripple','beat','solo_moves','pair_moves','moods','pointer_path','nightcap','cushion','stopwatch','startup','signals','life_props','continuity','territory','toy_play','desktop_flair','sketch','pet_independence','gait_styles','sleep_styles','expressions') {
             $target = "build/${unit}_test.exe"
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/${unit}_test.cpp") + $core + @('-o',$target) + $libs)
             Invoke-PruneBuild ".\$target" @()
         }
-        foreach ($unit in 'terrain_graph_test','terrain_win_test','terrain_view_test','terrain_menu_test','playground_test','exploration_test','living_desktop_test','living_panels_test') {
+        foreach ($unit in 'terrain_graph_test','terrain_win_test','terrain_view_test','terrain_menu_test','rail_moves_test','playground_test','exploration_test','living_desktop_test','living_panels_test','interior_sensor_test','mark_rail_test','shell_geometry_test','interior_terrain_test','interior_desktop_test','interior_auto_test','contrast_edges_test','grid_cards_test','interior_motion_test','card_play_test','interior_popup_test') {
             $target = "build/$unit.exe"
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/$unit.cpp",'src/config.cpp') + $core + @('-o',$target) + $libs)
             Invoke-PruneBuild ".\$target" @()
+        }
+        # Optional anonymous Edge fixtures. Compile the native half only.
+        # No browser or network access is needed for the normal test run.
+        foreach ($unit in 'grid_probe','grid_scroll') {
+            Invoke-PruneBuild 'g++.exe' ($flags + @("tests/$unit.cpp") + $core + @('-o',"build/$unit.exe") + $libs)
         }
         foreach ($unit in 'life_scenarios','life_day') {
             $target = "build/$unit.exe"
@@ -62,8 +67,8 @@ try {
         }
         # Use console entry points with assertions on. Drawer and transit cloak
         # their own test HWNDs. No test needs the running desktop application.
-        $worldTests = @('world_clock_test','drawer_test','world_transit_test','world_memory_test',
-                        'world_life_test','room_space_test','room_test','nest_render_test','door_gestures_test','vine_contact_test','nest_plays_test','animation_audit')
+        $worldTests = @('world_clock_test','drawer_test','world_transit_test','door_motion_test','world_memory_test',
+                        'world_life_test','world_agency_test','window_portal_test','weather_life_test','weather_detail_test','room_weather_test','room_space_test','home_7_test','room_test','nest_render_test','door_gestures_test','vine_contact_test','nest_plays_test','animation_audit')
         $testRoot = Join-Path $PSScriptRoot 'build/world-test-output'
         New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
         foreach ($unit in $worldTests) {

@@ -6,6 +6,7 @@
 
 namespace prune {
 struct Pose;
+struct FaceRig;
 struct NestActor {
     const Pose* pose=nullptr;
     OrbPoint orb{};
@@ -36,9 +37,11 @@ public:
     ~Renderer();
     void init(bool forceSoftware=false);
     void share(Renderer& primary);
+    void eyelids(bool little,const FaceRig&);
     float floorGap(const Pose& pose) const;
     const Frame& render(const Pose& pose,int size,bool orb=true, OrbPoint point={});
     const Frame& octopus(const Pose& pose,int size,float seconds,float excitement,float gait=0,float stride=0,const Blocker* nearFruit=nullptr);
+    const Frame& attached(const Pose&,int size,float seconds,float excitement,float mount);
     const Frame& ball(int size);
     const Frame& sculpted(const sculpt::Mesh& m,int width,int height,float spanX,float spanY,
                           int side,const Blocker* a=nullptr,const Blocker* b=nullptr,float floor=-1);

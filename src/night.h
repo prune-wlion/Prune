@@ -1,6 +1,7 @@
 #pragma once
 #include "friends.h"
 #include "sculpt.h"
+#include "sleep_styles.h"
 
 namespace prune {
 // The only clock driving the bedding is the pet's sleep state. Changing
@@ -21,9 +22,11 @@ struct Night {
         // One-sided compression of a solo cushion near a stationary neighbour.
         float shoulder=0;
         bool adjusting=false;
+        slumber::Style style=slumber::Classic;
+        slumber::Stage stage{};
         bool shared() const {return kind==Sofa||kind==Bonnet;}
         bool cap() const {return kind==Stars||kind==Bonnet;}
-        bool animating() const {return kind&&(adjusting||time<(shared()?6.65f:3.34f)||out>0);}
+        bool animating() const {return kind&&(adjusting||time<(shared()?6.65f:style?4.25f:3.34f)||out>0);}
         void tick(float dt,bool resting){
             if(!kind)return;
             time+=dt;
@@ -56,11 +59,26 @@ struct Night {
         // the raised seat while the tall partner takes the deep hollow.
         int support(int height,int partner) const {
             if(!shared()||height>=partner)return 0;
-            const float seat=kind==Sofa?.325f*(partner-height):
+            const float seat=style!=slumber::Classic?.489f*(partner-height):kind==Sofa?.325f*(partner-height):
                 std::max(0.f,.63f*(partner-height)-.214f*partner);
             return int(std::lround(seat*enter(.74f,1.87f)*(1-ramp(out,.03f,.81f))));
         }
         void apply(bool bean,Pose& base,OrbPoint& ball)const{
+            if(style!=slumber::Classic){
+                auto nap=slumber::sample(style,time,out,side,stage);
+                float w=enter(0,.38f)*strength();
+                slumber::blend(base,bean?nap.z:nap.p,w);
+                if(!bean){
+                    slumber::guide(ball,nap.hand,nap.reach*w);
+                    // The native shader also applies the plum's lift, shear
+                    // and a fraction of the stretch to the orbital hand.
+                    float dx=.52f*base.sway+base.bend,dy=2*base.lift+1.25f*base.stretch;
+                    float r=orbRadius*(1+base.orbPulse);
+                    ball.x=std::clamp(ball.x,-1.56f+r-dx,1.56f-r-dx);
+                    ball.y=std::clamp(ball.y,-1.39f+r-dy,1.83f-r-dy);
+                }
+                return;
+            }
             const float t=time,d=bean?-side:side;
             const float b=std::sin((bean?1.76f:1.44f)*t+(bean?.67f:0.f));
             const bool couch=!cap();
@@ -146,13 +164,18 @@ struct Night {
         }
     };
     Track plum,bean;
+    slumber::Album album;
+    void conditions(const life::Life& lives,int hour,bool green){
+        album.conditions(lives,hour,green);
+    }
     unsigned finishing=0; // one partner can stay asleep as the other gets up
     bool animating()const{return plum.animating()||bean.animating();}
     bool active()const{return plum.kind||bean.kind;}
     bool needsRoom(const Character& p,const Character& z,bool both,const Friendship& f)const{
         if(!both||!p.pos.sameScreen(z.pos)||p.pos.dragging()||z.pos.dragging()||
            plum.shared()||(!p.asleep()&&plum.kind!=Pillow))return false;
-        if(f.scene==Friendship::Nap&&(f.act==MoveDeck::SleepBoth||f.act==MoveDeck::TwinCap))return false;
+        if(f.scene==Friendship::Nap&&(f.act==MoveDeck::SleepBoth||f.act==MoveDeck::TwinCap||
+           (f.act<0&&z.wantsSleep())))return false;
         float baseP=p.pos.y()+.5f*p.pos.height(),baseZ=z.pos.y()+.5f*z.pos.height();
         return baseZ>baseP-.86f*p.pos.height()&&baseZ-z.pos.height()<baseP;
     }
@@ -171,12 +194,21 @@ struct Night {
             std::abs(p.pos.y()+.5f*p.pos.height()-z.pos.y()-.5f*z.pos.height())<3&&
             std::abs(p.pos.x()-z.pos.x())<=1.21f*Friendship::gap(p,z)&&
             std::abs(p.pos.x()-z.pos.x())>=.90f*Friendship::contact(p,z);
-        if(together&&!active()&&f.scene==Friendship::Nap&&
-           (f.act==MoveDeck::SleepBoth||f.act==MoveDeck::TwinCap)) {
+        // "Sleep together" can also arrive directly from the menu with
+        // no move ticket. Never shift the windows to force a shared pose.
+        if(together&&!active()&&!finishing&&f.scene==Friendship::Nap&&
+           (f.act==MoveDeck::SleepBoth||f.act==MoveDeck::TwinCap||f.act<0)) {
             plum={f.act==MoveDeck::TwinCap?Bonnet:Sofa,0,0,side};
+            plum.style=album.draw(2);
         }
-        if(!plum.kind&&a&&!(finishing&1))plum={Pillow,0,0,side};
-        if(!plum.shared()&&!bean.kind&&b&&!(finishing&2))bean={Stars,0,0,side};
+        if(!plum.kind&&a&&!(finishing&1)){
+            plum={Pillow,0,0,side};
+            plum.style=album.draw(0);
+        }
+        if(!plum.shared()&&!bean.kind&&b&&!(finishing&2)){
+            bean={Stars,0,0,side};
+            bean.style=album.draw(1);
+        }
         if(plum.kind==Pillow){
             // Fold just the occupied armrest if zy is asleep, pinned by a
             // monitor edge or still stepping back. Never move the sleeper.
@@ -191,14 +223,21 @@ struct Night {
         }
         plum.tick(dt,a&&(!plum.shared()||b));
         bean.tick(dt,b);
+        if(plum.shared()){
+            int h=p.pos.height(),k=z.pos.height();
+            plum.stage={float(h),float(k),float(std::abs(p.pos.x()-z.pos.x())),
+                        float(plum.support(h,k)),float(plum.support(k,h))};
+        }
     }
     const Track& forActor(bool little) const {return little&&!plum.shared()?bean:plum;}
 };
 void bedCushion(sculpt::Mesh&,const Night::Track&,float,float,const Night::Rest&,const Night::Rest&);
 void bedCap(sculpt::Mesh&,const Night::Track&,float,float,const Night::Rest&,const Night::Rest&);
+void sleepBed(sculpt::Mesh&,const Night::Track&,float,float,const Night::Rest&,const Night::Rest&);
 inline void bedding(sculpt::Mesh& mesh,const Night::Track& bed,float cx,float floor,
                     const Night::Rest& prune,const Night::Rest& zy){
-    if(bed.cap())bedCap(mesh,bed,cx,floor,prune,zy);
+    if(bed.style)sleepBed(mesh,bed,cx,floor,prune,zy);
+    else if(bed.cap())bedCap(mesh,bed,cx,floor,prune,zy);
     else bedCushion(mesh,bed,cx,floor,prune,zy);
 }
 }

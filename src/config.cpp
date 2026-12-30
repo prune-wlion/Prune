@@ -36,6 +36,8 @@ struct TerrainFlag { const char* key; bool terrain::Options::*member; };
 struct TerrainValue { const char* key; int terrain::Options::*member; };
 constexpr TerrainFlag terrainFlags[]={
     {"terrainenabled",&terrain::Options::enabled},{"terrainautonomous",&terrain::Options::autonomous},
+    {"terraincontrast",&terrain::Options::contrastEdges},
+    {"terrainautointerior",&terrain::Options::autoInterior},
     {"terrainsides",&terrain::Options::sides},{"terrainunderside",&terrain::Options::underside},
     {"terrainscreen",&terrain::Options::screen},{"terrainavoidfullscreen",&terrain::Options::avoidFullscreen}
 };

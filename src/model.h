@@ -3,6 +3,7 @@
 #include <cstdint>
 namespace prune {
 struct Pose;
+struct FaceRig;
 
 // One model unit = half the frontal height. +Z points towards the viewer.
 struct Vertex {
@@ -23,4 +24,5 @@ constexpr float orbScale=1.25f;
 constexpr float orbRadius=.166f*orbScale;
 Mesh makeOrb();
 void shapeEyes(Mesh &eyes, const Pose &p);
+void shapeEyes(Mesh&,const Pose&,const FaceRig&);
 }

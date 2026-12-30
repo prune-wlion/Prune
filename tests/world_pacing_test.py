@@ -56,7 +56,8 @@ def probe():
         check(abs(opened.width-opened.height) <= 1 and abs(grip.width-GRIP*opened.width/432) <= 1,
               f"Expected square room and 12 DIP vine at default size, got {opened.size} and {grip.size}")
         sample(s, proc, "room empty", 4)
-        p.cmd(116)
+        nap_start = time.perf_counter()
+        z.cmd(606)  # Only zy sleeps here. The joint nap can choose a shared sofa.
         wait(lambda: z.m(107) == 2, "cap begins", 4)
         inside(s, p, p.m(189, 3), 400)
         wait(lambda: not p.m(194) and not p.m(195), "indoor motor idle")
@@ -69,7 +70,8 @@ def probe():
         check(7<=sample(s,proc,"one closed",6)<=22,"Unexpected rate for independent vine")
         check(p.m(225)==room_count,"Hidden house was submitted")
         print("PASS one closed, vine motion, 0 hidden room renders")
-        wait(lambda: z.m(5) != 7, "independent wake", 34)
+        # Mind::napSeconds plans up to 70 s. Count from the start of the nap.
+        wait(lambda: z.m(5) != 7, "independent wake", max(1, 75-(time.perf_counter()-nap_start)))
         print("PASS outdoor sleep and autonomous wake while Prune is in the room", flush=True)
         time.sleep(1.6)
         for _ in range(3):

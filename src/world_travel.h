@@ -4,7 +4,7 @@
 namespace prune::world {
 struct Journey {
     enum Step { Stand, WalkFloor, WalkOut, WalkIn, WalkLoft, Descend, Pull, Crouch, Leap, Grip, Climb, Mantle, Settle,
-                CloseLeaf, OpenLeaf, HopOut, SlideDown, Land };
+                CloseLeaf, OpenLeaf, HopOut, SlideDown, Land, Unlatch };
     float t=0,total=0,scale=1,fromX=0,fromY=0,startH=0;
     int lastX=0,goal=0;
     Step stage=Stand;

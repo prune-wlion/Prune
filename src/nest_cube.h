@@ -1,5 +1,6 @@
 #pragma once
 #include "nest_camera.h"
+#include "nest_finish.h"
 #include "edge_door.h"
 #include "vine_model.h"
 #include "sculpt.h"
@@ -46,11 +47,29 @@ inline void block(Mesh& m,V center,V halfExtent,float r,Color color){
 }
 inline void rug(Mesh& m,const State& s){
     auto w=timber(s);auto x=s.furniture[Rug].gx();
-    // The nap has a two-unit hem. Every point lies parallel to the real floor.
-    m.ellipsoid({x,411.3f,4},{131,1.45f,100},{w.quilt,1,Plush},{},84,10);
-    m.ellipsoid({x,410.5f,4},{121,1.25f,92},{w.band,1,Plush},{},84,10);
-    m.ellipsoid({x,409.8f,4},{110,1.18f,84},{w.mat,1,Plush},{},84,10);
-    m.ellipsoid({x,409.35f,4},{81,1.15f,61},{w.band,1,Plush},{},84,10);
+    // One continuous tufted surface, bound with two rows of stitching.
+    // The narrow bands keep the scallops visible even at desktop scale.
+    struct Row {float radius,h,ruffle;Color dye;};
+    Row rows[]={{1,412,1,w.quilt},{1,410.3f,1,w.quilt},{.97f,409.7f,1,w.mat},
+        {.91f,409.5f,.9f,w.mat},{.90f,409.4f,.9f,w.band},{.875f,409.25f,.9f,w.band},
+        {.87f,409.4f,.9f,w.quilt},{.83f,409.4f,.4f,w.quilt},{.8f,409,.4f,w.mat},
+        {.66f,408.55f,1,w.mat},{.62f,408.4f,1,w.band},{.5f,408.5f,.4f,w.band},{0,408.3f,0,w.band}};
+    constexpr int n=180;
+    for(int i=0;i<int(std::size(rows));++i)for(int j=0;j<n;++j){
+        float a=tau*j/n;
+        auto row=rows[i];
+        float r=row.radius+.022f*row.ruffle*std::cos(18*a);
+        V p{x+131*r*std::cos(a),row.h,4+101*r*std::sin(a)};
+        float rim=i<2?1.f:.03f;
+        auto k=m.add(p,unit({rim*std::cos(a),-1,rim*std::sin(a)}),{row.dye,1,Plush});
+        auto l=j?k-1:k+n-1;
+        if(i)m.quad(k-n,l-n,l,k);
+    }
+    for(int j=0;j<36;++j){
+        float a=tau*j/36,r=.943f+.022f*std::cos(18*a);
+        V o{x+131*r*std::cos(a),409.6f,4+101*r*std::sin(a)};
+        m.ellipsoid(o,{j%2?1.18f:2.68f,.72f,j%2?3.7f:2.48f},{w.band,1,Plush},{0,-a,0},8,4);
+    }
 }
 // Coordinates here run along the side wall. Positive relief comes into
 // the room. Both the wall clock and the pendulum share its mounting plane.
@@ -256,9 +275,9 @@ inline void gardenWall(Mesh& m,const State& s,bool moving,float drag=0){
         block(m,{216,8,207},{215,8,9},4.6f,w.beam);
         for(float x:{7.f,425.f})block(m,{x,207,208},{7,205,8},4,w.beam);
         // Shallow wainscot leaves the toy basket and the lamp clear.
-        for(int i=0;i<10;++i)
-            block(m,{36+40.f*i,352,202},{19.96f,60,1.35f},1.14f,i%2?w.floor:((w.side&0xfefefeu)>>1)+((w.floor&0xfefefeu)>>1));
+        finish::wainscot(m,s,{14,292,202},{1,0,0},{0,0,-1},404,12);
         block(m,{216,290,201},{202,4,2.7f},2.5f,w.beam);
+        block(m,{216,286,201},{202,1.35f,3},1.25f,w.bright);
         block(m,{216,405,201},{202,7,2.5f},2,w.beam);
         block(m,{216,246,186},{106,5,17},4,w.beam);
         block(m,{216,241,186},{108,2,17.5f},1.9f,w.bright);
@@ -324,13 +343,13 @@ inline void foundation(Mesh& m,const State& s){
     auto w=timber(s);
     const auto floorStart=m.vertices.size();
     block(m,{216,424,0},{216,8,216},6,w.beam);
-    block(m,{216,416,0},{215,4,215},3.9f,w.bright);
+    block(m,{216,416,0},{215,3,215},2.7f,w.dark);
     for(int row=0;row<10;++row){
         float z=-193.5f+43*row;
         float split=64.f+((row*137)%294);
         for(int j:{0,1}){
             float lo=j?split:1.f,hi=j?431.f:split;
-            block(m,{(lo+hi)*.5f,414.4f,z},{(hi-lo)*.5f-.12f,2.45f,21.46f},.65f,w.floor+(row%3)*0x020202);
+            finish::plank(m,s,lo,hi,z,row,w.floor);
         }
     }
     section(m,floorStart,5);
@@ -341,6 +360,7 @@ inline void foundation(Mesh& m,const State& s){
     float x=right?425.f:7.f,face=right?417.f:15.f;
     bool door=right==entryRight;
     trim(m,s,false,right);
+    finish::side(m,s,right,door);
     if(!door){
         block(m,{x,206,0},{7,206,216},4,w.side);
     }else{
@@ -352,8 +372,8 @@ inline void foundation(Mesh& m,const State& s){
         for(int i=0;i<=48;++i){
             float a=pi*i/48,z=thresholdZ+archRadius*std::cos(a),h=archSpring-archRadius*std::sin(a);
             V n{right?-1.f:1.f,0,0},edge{0,std::sin(a),-std::cos(a)};
-            auto k=m.add({face,264,z},n,{w.side});
-            m.add({face,h,z},n,{w.side});m.add({face,h,z},edge,{w.dark});
+            auto k=m.add({face,264,z},n,{finish::plaster(s,z,264,true),1,Contact});
+            m.add({face,h,z},n,{finish::plaster(s,z,h,true),1,Contact});m.add({face,h,z},edge,{w.dark});
             m.add({2*x-face,h,z},edge,{w.dark});
             if(i){m.quad(k-4,k-3,k+1,k);m.quad(k-2,k-1,k+3,k+2);}
         }
@@ -363,13 +383,16 @@ inline void foundation(Mesh& m,const State& s){
         m.tube(rail,6,{w.beam},12);
         block(m,{face,410,thresholdZ},{11,2,62},1.9f,w.dark);
     }
-    for(int i=1;i<10;++i){
-        float z=-216+i*43.2f,stop=door&&std::abs(z-thresholdZ)<62?255:402;
-        m.rod({face,10,z},{face,stop,z},.65f,{w.floor},6);
-    }
+    auto panels=[&](float a,float b,int count){
+        finish::wainscot(m,s,{face+(right?-.58f:.58f),292,a},{0,0,1},{right?-1.f:1.f,0,0},b-a,count);
+        block(m,{face,290,(a+b)/2},{3.45f,4,(b-a)/2},2.5f,w.beam);
+        block(m,{face,286,(a+b)/2},{3.85f,1.3f,(b-a)/2},1.26f,w.bright);
+        block(m,{face,406,(a+b)/2},{3,6,(b-a)/2},2,w.beam);
+    };
+    if(door){panels(-205,-21,6);panels(93,208,4);}
+    else panels(-205,208,13);
     block(m,{x,8,0},{8,8,216},6,w.beam);
     block(m,{x,206,208},{8,206,8},5,w.beam);
-    if(!door)block(m,{face,402,0},{4,10,212},3,w.beam);
     section(m,start,right?3:2);
     }
     auto rear=m.vertices.size();
@@ -468,7 +491,11 @@ inline void entry(Mesh& m,const State& s,float open,bool zy=false,float growth=1
     }
     for(bool right:{false,true}){
         auto start=m.vertices.size();
-        if(right==(doorFor(s).x>216))doorLeaf(m,s,(right?-1:1)*open*1.46f,{right?424.f:8.f,0,thresholdZ-57},1,1,zy);
+        if(right==(doorFor(s).x>216)){
+            const RoomDoor leaf(right?424.f:8.f);
+            doorLeaf(m,s,leaf.dir*open*RoomDoor::turn,{leaf.hingeX,RoomDoor::bottom-410,RoomDoor::hingeZ},
+                     RoomDoor::width/114,RoomDoor::rise/141,zy);
+        }
         else trim(m,s,true,right,weight*std::sin(s.yaw));
         section(m,start,right?3:2);
     }
@@ -478,8 +505,16 @@ inline void entry(Mesh& m,const State& s,float open,bool zy=false,float growth=1
 // on the work-area boundary. Only the actual leaf turns into desktop X.
 inline void edgeDoor(Mesh& m,const State& s,const EdgeDoor& door,float boundary,float amount,float scale,bool zy=false){
     if(amount<=0||door.span<=0)return;
-    doorLeaf(m,s,door.out*EdgeDoor::turn*amount,{boundary,0,-door.span/scale-5},
+    const auto start=m.vertices.size();
+    const float z=-door.span/scale-5,mid=410-.5f*door.rise/scale;
+    doorLeaf(m,s,door.out*EdgeDoor::turn*amount,{boundary,0,z},
              door.span/(114*scale),door.rise/(141*scale),zy);
+    for(auto j=start;j<m.vertices.size();++j){
+        auto& p=m.vertices[j].p;
+        const float k=EdgeDoor::lens((p.z-z)*scale/door.span);
+        p.x=boundary+(p.x-boundary)*k;
+        p.y=mid+(p.y-mid)*k;
+    }
 }
 
 }

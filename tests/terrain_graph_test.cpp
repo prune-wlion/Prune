@@ -1,5 +1,7 @@
 #include "terrain_graph.h"
+#include "playground.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -246,6 +248,152 @@ void descent() {
     assert(graph.plan(floor,{340,760},find(v,2,Kind::Left),{700,420},pet(true)).reason=="unreachable");
     std::cout<<"PASS  Intervening landing, blocked descent, stale index, headroom and reachability\n";
 }
+
+// Maximised VS Code geometry, 150% DPI and a 41 px status strip.
+Snapshot statusScene(Interior type=Interior::Panel){
+    return {{{{0,0,2560,1600},{0,0,2560,1528},{0,1528,2560,1600},144}},
+            {{5,21,{0,1487,2560,1528},{},true,false,type,1,Rail},
+             window(1,{0,0,2560,1528})}};
+}
+
+void frontReturn(){
+    for(auto type:{Interior::Panel,Interior::Marked,Interior::Toolbar,Interior::Divider})
+    for(bool zy:{false,true})for(int dip:{32,48,96})for(int hz:{30,60,144}){
+        auto sc=statusScene(type);
+        Graph g;g.build(sc);
+        int floor=find(g.surfaces,0,Kind::Floor),rail=find(g.surfaces,5,Kind::Shelf);
+        Point low{1095,1528},high{1095,1487};
+        Ride r(zy);
+        prune::Placement pos;
+        pos.screens({{0,0,2560,1528,144}});pos.crawler(zy);pos.gravity(true);
+        pos.restore(1095,1487,dip,true);
+        Options o;
+        assert(r.place(pos,sc,g,floor,low));
+        const auto ability=r.ability(pos,o);
+        auto up=g.plan(floor,low,rail,high,ability),down=g.plan(rail,high,floor,low,ability);
+        checkMotion(g,up,ability);checkMotion(g,down,ability);
+        assert(count(up,Move::Jump)==1&&down.steps.size()==1&&count(down,Move::Drop)==1);
+        assert(near(down.steps[0].duration,std::sqrt(82./ability.gravity)));
+        const double dt=1./hz;
+        auto tick=[&](){
+            r.tick(dt,pos,sc,g,o);
+            pos.tick(float(dt));
+            prune::Pose pose;
+            r.shape(pose,0,0);
+            assert(std::isfinite(pose.stretch+pose.pitch));
+            return pose;
+        };
+        assert(r.route(pos,sc,g,rail,high,o));
+        for(int n=0;n<2*hz&&r.routing();++n)tick();
+        assert(r.bound&&r.surface==rail&&r.legs[int(Move::Jump)]==1);
+        assert(r.route(pos,sc,g,floor,low,o));
+        bool loaded=false,rolled=false,compressed=false;
+        double before=0;
+        for(int n=0;n<hz*2&&r.bound;++n){
+            auto pose=tick();
+            assert(near(r.x,low.x)&&!r.freefall);
+            assert(std::abs(pose.pitch-before)<.275);before=pose.pitch;
+            if(r.routing()){
+                assert(near(r.y,high.y-.505*r.h+.5*r.g*r.elapsed*r.elapsed));
+                if(!r.elapsed)loaded|=pose.stretch<-.052&&(zy?pose.tapLeft>.21:pose.orbAngle<-.08);
+                else rolled|=pose.pitch<(zy?-.20:-.30);
+            }else compressed|=pose.stretch<-.016;
+        }
+        assert(loaded&&rolled&&compressed);
+        assert(!r.bound&&r.legs[int(Move::Drop)]==1&&pos.grounded()&&!pos.projected());
+    }
+    std::cout<<"PASS  full-width status rail round trips, release, gravity, compression and native handoff at 30/60/144 Hz\n";
+
+    auto denied=[](const Snapshot& sc){
+        Graph g;g.build(sc);
+        const int f=find(g.surfaces,0,Kind::Floor),s=find(g.surfaces,5,Kind::Shelf);
+        assert(f>=0&&s>=0);
+        auto a=pet(false);a.height=72;
+        assert(g.plan(s,{1095,1487},f,{1095,1528},a).reason=="unreachable");
+    };
+    auto sc=statusScene();sc.windows[0].interior=Interior::None;sc.windows[0].host=0;denied(sc);
+    sc=statusScene();sc.windows[0].masks={{0,1494,2560,1522}};denied(sc);
+    sc=statusScene();sc.windows[0].host=0;denied(sc);
+    sc=statusScene();sc.windows[1].eligible=false;denied(sc);
+    sc=statusScene();
+    Graph g;g.build(sc);
+    const int f=find(g.surfaces,0,Kind::Floor),s=find(g.surfaces,5,Kind::Shelf);
+    Ride r;prune::Placement pos;Options o;
+    pos.screens({{0,0,2560,1528,144}});pos.gravity(true);pos.restore(1095,1487,48,true);
+    assert(r.place(pos,sc,g,s,{1095,1487})&&r.route(pos,sc,g,f,{1095,1528},o));
+    r.tick(.05,pos,sc,g,o);
+    auto old=g;
+    auto pop=window(9,{0,1492,2560,1528});pop.eligible=false;
+    sc.windows.insert(sc.windows.begin(),pop);denied(sc);
+    g.build(sc);r.refresh(pos,sc,g,o,&old,.05);
+    for(int n=0;n<30;++n)r.tick(1./60,pos,sc,g,o);
+    assert(!r.routing()&&!r.freefall&&r.surface==s&&r.bound&&!r.legs[int(Move::Drop)]);
+    std::cout<<"PASS  no through route on ordinary, masked or stale surfaces, popup cancels pending release\n";
+}
+
+void layers(){
+    for(bool zy:{false,true})for(int hz:{30,60,144}){
+        Snapshot sc{{primary()},{{10,20,{120,180,880,208},{},true,false,Interior::Toolbar,1,Rail},
+                                 {11,21,{120,352,880,353},{},true,false,Interior::Marked,1,Rail|Lip},
+                                 {12,22,{120,601,880,614},{},true,false,Interior::Divider,1,Rail},
+                                 window(1,{0,0,1000,760})}};
+        Graph g;g.build(sc);
+        const auto& v=g.surfaces;
+        const int first=find(v,10,Kind::Shelf),floor=find(v,0,Kind::Floor);
+        prune::Placement pos;Ride r(zy);Options o;
+        pos.screens({{0,0,1000,760,96}});pos.crawler(zy);pos.gravity(true);
+        pos.restore(413,180,60,true);
+        const Point top{413,180},ground{413,760};
+        assert(r.place(pos,sc,g,first,top));
+        const double dt=1./hz;
+        const int height=r.h;
+        auto tick=[&](){r.tick(dt,pos,sc,g,o);pos.tick(float(dt));};
+        for(int n=0;n<3*hz;++n)tick();
+        assert(r.surface==first&&r.bound&&!r.flight()&&near(r.x,413));
+        assert(r.route(pos,sc,g,floor,ground,o));
+        assert(r.path.size()==3);
+        for(const auto& step:r.path){
+            assert(step.move==Move::Drop&&near(step.start.x,413)&&near(step.end.x,413));
+        }
+        unsigned touched=0;
+        double last=0;
+        for(int n=0;n<9*hz&&r.bound;++n){
+            tick();
+            prune::Pose pose;r.shape(pose,0,0);
+            assert(std::abs(pose.pitch-last)<.25);last=pose.pitch;
+            if(!r.hit)continue;
+            assert(touched<3&&r.h==height&&near(r.x,413));
+            assert(near(r.y+.505*r.h,std::array<double,3>{352,601,760}[touched]));
+            ++touched;
+        }
+        assert(touched==3&&pos.grounded()&&!r.bound);
+
+        // A newly opened ordinary window interrupts a long fall. Do not
+        // snap to the ground, re-grab the old rail or miss the new one.
+        sc.windows.erase(sc.windows.begin()+1,sc.windows.begin()+3);
+        g.build(sc);
+        assert(r.place(pos,sc,g,find(v,10,Kind::Shelf),top));
+        assert(r.route(pos,sc,g,find(v,0,Kind::Floor),ground,o));
+        for(int n=0;n<hz&&r.elapsed<.19;++n)tick();
+        assert(r.flight()&&r.vy>0);
+        auto old=g;
+        const auto before=r.y,speed=r.vy;
+        sc.windows.insert(sc.windows.begin(),window(99,{330,430,570,488}));
+        g.build(sc);r.refresh(pos,sc,g,o,&old,.05);
+        assert(r.freefall&&near(before,r.y)&&near(speed,r.vy));
+        for(int n=0;n<4*hz&&r.freefall;++n){tick();assert(r.y+.505*r.h<430.001);}
+        assert(!r.freefall&&r.foot.owner==99&&r.bound);
+
+        // A surface at the rising foot's rounded coordinate is not a
+        // landing, even if sampling returned the same y two frames in a row.
+        r.cancel(pos);
+        pos.project(413,400,0,-.5,60,false,true,false,0,1200);pos.unbind();
+        assert(pos.vy()<0);
+        r.catchShelf(pos,413,400,sc,g,o);
+        assert(!r.bound&&pos.vy()<0);
+    }
+    std::cout<<"PASS  idle stays on rail, three opt-in vertical descents, inserted window catch, upward exclusion\n";
+}
 void gap() {
     Snapshot snapshot{{primary()},{window(2,{340,100,470,370}),window(1,{100,180,900,490})}};
     snapshot.windows[0].eligible=false;
@@ -280,6 +428,124 @@ void seam() {
     std::cout<<"PASS  Unequal floor jump/drop, disconnected displays blocked\n";
 }
 
+void hostLip(){
+    auto bar=window(2,{100,172,900,220});
+    bar.host=1;bar.occludes=false;bar.interior=Interior::Toolbar;bar.edges=Lip;
+    Snapshot s{{primary()},{bar,window(1,{98,110,902,720})}};
+    Graph g;
+    for(auto type:{Interior::Toolbar,Interior::Marked})for(int dpi:{96,144,192}){
+        s.windows[0].interior=type;
+        s.displays[0].dpi=dpi;
+        g.build(s);
+        auto zy=pet(true);
+        const int lip=find(g.surfaces,2,Kind::Under);
+        for(Kind side:{Kind::Left,Kind::Right}){
+            const int wall=find(g.surfaces,1,side);
+            const double x=side==Kind::Left?98.:902.;
+            auto there=g.plan(wall,{x,320},lip,{425,220},zy);
+            auto back=g.plan(lip,{425,220},wall,{x,320},zy);
+            for(auto& route:{there,back}){
+                assert(count(route,Move::Corner)==1);
+                assert(std::any_of(route.steps.begin(),route.steps.end(),[](auto e){return e.lipTurn;}));
+            }
+            for(int k=0;k<3;++k){
+                auto disabled=zy;
+                if(!k)disabled.zy=false;
+                if(k==1)disabled.underside=false;
+                if(k==2)disabled.sides=false;
+                assert(g.plan(wall,{x,320},lip,{425,220},disabled).steps.empty());
+            }
+        }
+    }
+    auto turns=[&](){
+        g.build(s);
+        return std::count_if(g.links.begin(),g.links.end(),[](auto e){return e.lipTurn;});
+    };
+    s.windows[0].masks={{898,175,900,222}};
+    assert(turns()==2); // only the left pair remains
+    s.windows.insert(s.windows.begin(),window(4,{98,218,100,225}));
+    assert(turns()==0); // even a frame-only obstruction counts
+    s.windows={{bar,window(1,{80,110,920,720})}};
+    assert(turns()==0);
+    s.windows[1]=window(3,{98,110,902,720});
+    assert(turns()==0);
+    std::cout<<"PASS real host-lip turns, both directions, ability gates, clipped endpoints and gap occlusion\n";
+}
+
+void editorRails(){
+    // Coordinates only, matching the 150% desktop with two high panels.
+    auto editor=[](){
+        return Snapshot{{{{0,0,2560,1600},{0,0,2560,1528},{0,1528,2560,1600},144}},
+            {{100,100,{333,1074,1698,1075},{},true,false,Interior::Divider,1,Rail},
+             {101,101,{1718,1310,2540,1311},{},true,false,Interior::Panel,1,Rail},
+             {102,102,{0,1487,2560,1528},{},true,false,Interior::Panel,1,Rail},
+             {333,333,{333,45,334,1487},{},true,false,Interior::Divider,1,West|East},
+             {1698,1698,{1698,45,1699,1487},{},true,false,Interior::Divider,1,West|East},
+             window(1,{0,0,2560,1528})}};
+    };
+    const Point floor{1150,1528},terminal{1130,1074},input{2074,1310};
+    Options o;o.screen=o.underside=false;
+    auto trip=[&](const Snapshot& s,bool zy,int dip,Point target,bool endTurn){
+        Graph g;g.build(s);
+        Ride r(zy);prune::Placement pos;
+        pos.screens({{0,0,2560,1528,144}});pos.crawler(zy);pos.gravity(true);
+        pos.restore(1150,1528,dip,true);
+        assert(r.place(pos,s,g,nearest(g,floor),floor));
+        const auto ability=r.ability(pos,o);
+        auto go=[&](Point at,bool up){
+            assert(r.route(pos,s,g,nearest(g,at),at,o));
+            if(up&&endTurn){
+                bool corner=false;
+                for(const auto& step:r.path)corner|=step.lipTurn&&g.surfaces[step.to].hwnd==100;
+                assert(corner);
+            }
+            if(up&&!zy&&dip==32&&near(at,terminal))
+                assert(std::any_of(r.path.begin(),r.path.end(),[&](const Step& step){
+                    return step.move==Move::Jump&&g.surfaces[step.from].hwnd==101&&
+                           g.surfaces[step.to].hwnd==100;
+                }));
+            for(const auto& step:r.path)if(step.move==Move::Jump){
+                const auto src=center(g.surfaces[step.from],step.start,.505*r.h);
+                const auto dst=center(g.surfaces[step.to],step.end,.505*r.h);
+                const double launch=(src.y-dst.y)/step.duration+.5*ability.gravity*step.duration;
+                assert(!step.lever||(!zy&&ability.lever));
+                assert(launch<=ability.jump*(step.lever?1.115:1.)+.0001);
+            }
+            for(int k=0;k<60*55&&r.routing();++k){
+                const auto angle=r.turn;
+                r.tick(1./60,pos,s,g,o);pos.tick(1.f/60);
+                assert(!r.freefall&&std::abs(r.turn-angle)<.35);
+            }
+            assert(!r.routing()&&r.surface==nearest(g,at));
+            assert(near(r.x,at.x)&&near(r.y+.505*r.h,at.y));
+        };
+        go(target,true);
+        go({target.x+115.,target.y},false);
+        go(floor,false);
+        for(int k=0;k<30&&r.bound;++k)r.tick(1./60,pos,s,g,o);
+        assert(!r.bound&&pos.grounded());
+    };
+    for(bool zy:{false,true})for(int dip:{32,40,48,64})for(auto target:{input,terminal})
+        trip(editor(),zy,dip,target,false);
+    for(int side:{3,4}){
+        auto s=editor();s.windows[7-side].eligible=false;
+        s.windows[side].rect.top=1074;
+        for(int dip:{32,40,48})trip(s,true,dip,terminal,true);
+    }
+    for(int mode=0;mode<5;++mode){
+        auto s=editor();s.windows[3].eligible=false;
+        auto& wall=s.windows[4];wall.rect.top=1074;
+        if(mode==0)wall.eligible=false;
+        if(mode==1)wall.rect={1700,1074,1701,1487};
+        if(mode==2)wall.host=2;
+        if(mode==3){wall.rect.top=720;wall.masks={{1698,700,1699,1074}};}
+        if(mode==4)s.windows[0].masks={{1697,1074,1698,1075}};
+        Graph g;g.build(s);
+        auto z=pet(true);z.height=48;z.jump=10.8*z.height;z.gravity=20*z.height;z.screen=false;
+        assert(g.plan(nearest(g,floor),floor,nearest(g,terminal),terminal,z).steps.empty());
+    }
+    std::cout<<"PASS  editor terminal and input rail, divider corners, patrol, return, gaps and occlusion\n";
+}
 void stress() {
     std::mt19937 random(20261227);
     Graph graph;
@@ -336,7 +602,11 @@ int main() {
     access();
     connectedWall();
     descent();
+    frontReturn();
+    layers();
     gap();
     seam();
+    hostLip();
+    editorRails();
     stress();
 }

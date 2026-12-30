@@ -49,6 +49,7 @@ struct Sample3D {
     float4 tint:COLOR;
     nointerpolation uint finish:TEXCOORD1;
     float3 fabric:TEXCOORD2;
+    nointerpolation uint portal:TEXCOORD3;
     float section:SV_ClipDistance0;
 };
 Sample3D propVS(Solid v) {
@@ -60,6 +61,7 @@ Sample3D propVS(Solid v) {
     }
     o.n=float3(v.n.x*stage.w,-v.n.y,v.n.z);
     o.section=1;
+    o.portal=0;
     if(nestLens.w>0){
         // The upper byte is a physical wall group, ignored by desktop props.
         // Lower only the near wall through the floor, in both camera and key.
@@ -89,6 +91,21 @@ Sample3D propVS(Solid v) {
             o.section=show-.005;
         }
         o.p=nestProject(v.p);
+        if(group==8||group==9){
+            // Exterior geometry shares the lens, full depth, and MSAA
+            // buffer. The inward-facing portal must survive the wall cut.
+            o.portal=group;
+            float outward=group==9?1:-1;
+            float visibility=-outward*facing;
+            float reveal=smoothstep(-.18,.04,visibility+.23*(1-nestDepthScale.z));
+            o.section=nestLens.w>1.5 ? -1 : min(outward*v.p.z-214,visibility+214*nestDepthScale.x-.0001);
+            if(reveal<=0)o.section=-1;
+        }else if((group==1||group==6)&&v.finish==9&&abs(abs(v.p.z)-214)<.001&&v.alpha<.9){
+            // The translucent tint is a backing for transmitted light.
+            // Leave Z available behind the window for real exterior objects.
+            // Opaque frame and mullions retain their actual depth.
+            o.p.z=.9999*o.p.w;
+        }
         o.n=float3(v.n.x,-v.n.y,v.n.z);
     }
     o.tint=float4(float3((v.rgb>>16)&255,(v.rgb>>8)&255,v.rgb&255)/255,v.alpha);
@@ -107,6 +124,47 @@ float4 propPS(Sample3D s): SV_TARGET {
         float r=25*smoothstep(.987,1,nestLens.x*nestDepthScale.z);
         float2 edge=max(abs(s.fabric.xy-216)-(216-r),0);
         clip(r*r-dot(edge,edge)+.01);
+    }
+    [branch] if(s.portal!=0) {
+        // Intersect the ray at the actual glass plane. This is the inverse
+        // of nestProject for both the orthographic and perspective lens:
+        // the eye at infinity is represented without dividing by perspective.
+        bool roundWindow=s.portal==9;
+        float wall=roundWindow?214:-214;
+        float3 view=float3(-nestLens.y*nestDepthScale.z,-nestDepthScale.w,nestLens.x*nestDepthScale.z);
+        float3 ray=view-(s.fabric-float3(216,216,0))*nestDepthScale.x;
+        float2 through=s.fabric.xy+ray.xy*((wall-s.fabric.z)/ray.z);
+        float facing=roundWindow?-view.z:view.z;
+        // In perspective a grazing camera may see the inner faces of
+        // both walls. Fade only as its eye crosses the aperture plane.
+        float grazing=smoothstep(0,.025,facing+214*nestDepthScale.x);
+        float open=smoothstep(-.18,.04,facing+.23*(1-nestDepthScale.z));
+        clip(through.y-421+425*open);
+        float2 local=through-(roundWindow?float2(216,151):float2(238,166.5));
+        float r=roundWindow?78:(local.y<0?74:8);
+        float2 d=abs(local)-(roundWindow?float2(78,78):float2(76,103.5))+r;
+        float inset=r-length(max(d,0))-min(max(d.x,d.y),0);
+        clip(inset-.15);
+        // Far geometry never casts into the room shadow map or receives
+        // shadows from the indoor props. Its lighting belongs to the sky.
+        if(s.finish==9){
+            float opacity=saturate(s.tint.a)*grazing;
+            clip(opacity-.001);
+            // Only solid silhouettes catch the warm light at grazing
+            // incidence. Keep the air, trails and translucent rain untouched.
+            float3 tint=s.tint.rgb;
+            if(s.tint.a>.93){
+                float3 n=s.n*rsqrt(max(dot(s.n,s.n),1.e-6));
+                float3 eye=normalize(ray*float3(1,-1,1));
+                float3 sun=normalize(float3(-.46,.72,roundWindow?-.54:.54));
+                float rim=1-saturate(abs(dot(n,eye)));
+                float salience=.27+.73*saturate(.56+.56*dot(sun,n));
+                float sheen=pow(saturate(dot(n,normalize(eye+sun))),20);
+                tint+=smoothstep(.93,1,s.tint.a)*(1-tint)*(
+                    float3(.25,.17,.16)*rim*rim*salience+float3(.075,.061,.046)*sheen);
+            }
+            return float4(tint*opacity,opacity);
+        }
     }
     if(s.finish==9){
         float3 c=s.tint.rgb;

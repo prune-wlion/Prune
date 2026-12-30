@@ -175,7 +175,15 @@ struct Trial {
             }else{
                 assert(std::abs(a.x-sill())<=136.f&&std::abs(a.depth)<=68);
                 assert(std::isfinite(j.mount));
-                if(j.t<.68f)assert(std::abs(a.pose.wallTurn)>1.55f);
+                if(j.t<.8f)assert(std::abs(a.pose.wallTurn)>1.55f);
+                if(j.t>.21f&&j.t<.8f){
+                    RoomDoor panel(sill());
+                    auto grip=panel.point(j.swing,72,0);
+                    float angle=RoomDoor::turn*j.swing;
+                    assert(std::abs(a.x-grip.x-panel.dir*25.5f*std::cos(angle))<.002f);
+                    assert(std::abs(a.depth-grip.y+25.5f*std::sin(angle))<.002f);
+                    assert(std::abs(a.worldY-368)<.001f);
+                }
             }
             ++enteringSteps;
             entryGait=std::max(entryGait,std::abs(transit.route[actor].gait));
@@ -224,10 +232,11 @@ struct Trial {
                     assert(route.swing<=previousSwing+.0001f);
                     previousSwing=route.swing;
                     if(actor){
-                        if(route.wrap<.0001f&&route.swing<.99f){
-                            assert(std::abs(x-l.tip(route.swing)-.48f*h)<.6f);
-                            ++carried;
-                        }
+                        assert(route.wrap==1);
+                        auto socket=l.passenger(route.swing,1,h);
+                        assert(std::abs(x-socket.x)<.61f&&std::abs(pos.y()-socket.y)<.61f);
+                        assert(std::abs(route.mount-l.out*(EdgeDoor::turn*route.swing-3.14159265f))<.0002f);
+                        if(route.swing>.08f&&route.swing<.96f)++carried;
                         assert(route.cling==1&&std::abs(pose.wallTurn)>1.5f);
                     }else{
                         assert(x<=-.5f*h);
@@ -333,12 +342,12 @@ struct Trial {
         assert(activeTransfer*dt<9); // bound planted climb or reach, preload and jump separately
         assert(entered&&travelled&&a.site==Inside&&a.visits==1);
         assert(a.x==doorFor(state).x&&a.y==door.y&&a.depth==36&&a.worldY==412&&activeTransfer>15);
-        if(nest.view==2)assert(enteringSteps>=(actor?87:93)&&enteringSteps<=(actor?91:96)&&entryGait>.9f);
+        if(nest.view==2)assert(enteringSteps>=(actor?170:93)&&enteringSteps<=(actor?174:96)&&entryGait>.9f);
         else assert(!enteringSteps);
         if(requestedView==2)assert(enteringSteps>0);
         else{
             assert(nest.leaf.out*(pos.x()-nest.leaf.edge)<-.50f*pos.height());
-            assert(previousSwing<.01f&&(actor?carried>=3:pulled>=17));
+            assert(previousSwing<.01f&&(actor?carried>=50:pulled>=17));
         }
         if(start==2)assert(signedDisplay);
         assert(!ride.bound&&beats==4&&swing>.90f&&effort>.70f);

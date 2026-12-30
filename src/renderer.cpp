@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "lid_rig.h"
 #include "motion.h"
 #include "model.h"
 #include "octopus.h"
@@ -32,6 +33,7 @@ struct Uniforms { float spin[4],body[4],move[4],screen[4],seam[4],center[4],sate
 }
 
 struct Renderer::State {
+    FaceRig faces[2]{};
     ComPtr<ID3D11Device> gpu;
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11VertexShader> vs;
@@ -229,11 +231,13 @@ struct Renderer::State {
             buffer(&friendVB,nullptr,zy.vertices.size()*sizeof(Vertex),D3D11_BIND_VERTEX_BUFFER);
             buffer(&friendIB,zy.indices.data(),zy.indices.size()*2,D3D11_BIND_INDEX_BUFFER);
         }
-        shapeOctopus(zy,p,time,excitement,gait,stride);
+        shapeOctopus(zy,p,time,excitement,gait,stride,faces[1]);
+        faces[1]=FaceRig{};
         upload(friendVB.Get(),zy.vertices.data(),zy.vertices.size()*sizeof(Vertex));
     }
     void prepareEyes(const Pose& p){
-        shapeEyes(eyes,p);
+        shapeEyes(eyes,p,faces[0]);
+        faces[0]=FaceRig{};
         if(p.irritation>0){
             // Tilt only the temporary eyelid caps. Keep the new points
             // on the original plum surface and leave the asset untouched.
@@ -251,8 +255,9 @@ struct Renderer::State {
         upload(eyeVB.Get(),eyes.vertices.data(),eyes.vertices.size()*sizeof(Vertex));
     }
     void render(const Pose& p,int size,bool orb,OrbPoint point,float time=-1,float excitement=0,
-                float gait=0,float stride=0,State* other=nullptr,const Blocker* partner=nullptr) {
+                float gait=0,float stride=0,State* other=nullptr,const Blocker* partner=nullptr,float mount=0) {
         if (size!=currentSize) resize(size);
+        faces[time>=0].fit(float(size),p);
         bind();
         ctx->OMSetRenderTargets(1,target.GetAddressOf(),zbuf.Get());
         D3D11_VIEWPORT vp{0,0,float(frame.width),float(frame.height),0,1};
@@ -274,7 +279,7 @@ struct Renderer::State {
             vp.MinDepth=.5f-.5f*range;vp.MaxDepth=.5f+.5f*range;
             ctx->RSSetViewports(1,&vp);
         }
-        poseData(p,point,float(size),float(frame.cx),float(frame.cy));
+        poseData(p,point,float(size),float(frame.cx),float(frame.cy),nullptr,mount);
         if (time==-2) draw(orbVB.Get(),orbIB.Get(),orbCount);
         else if (time>=0) {
             prepareOctopus(p,time,excitement,gait,stride);
@@ -400,6 +405,8 @@ struct Renderer::State {
             revision=version;cached=true;
         }
         batch(objects,furniture,false);batch(foreground,front,false);
+        if(p&&p->pose)faces[0].fit(p->height*zoom*pixels/432.f,*p->pose);
+        if(z&&z->pose)faces[1].fit(z->height*zoom*pixels/432.f,*z->pose);
         if(p&&p->pose)prepareEyes(*p->pose);
         if(z&&z->pose)prepareOctopus(*z->pose,z->seconds,.24f,z->gait,z->stride);
         // Yaw and pitch are independent. The larger displacement alone
@@ -565,6 +572,7 @@ struct Renderer::State {
 };
 Renderer::Renderer()=default;
 Renderer::~Renderer()=default;
+void Renderer::eyelids(bool little,const FaceRig& rig){ s->faces[little]=rig; }
 void Renderer::init(bool warp) {
     s=std::make_unique<State>();
     try { s->init(warp); }
@@ -583,6 +591,10 @@ void Renderer::share(Renderer& primary) {
 }
 const Frame& Renderer::octopus(const Pose &pose,int size,float t,float excitement,float gait,float stride,const Blocker* nearFruit) {
     s->render(pose,size,false,{},t,excitement,gait,stride,nearFruit?nearFruit->renderer->s.get():nullptr,nearFruit);
+    return s->frame;
+}
+const Frame& Renderer::attached(const Pose& p,int size,float t,float excitement,float mount){
+    s->render(p,size,false,{},t,excitement,0,0,nullptr,nullptr,mount);
     return s->frame;
 }
 const Frame& Renderer::ball(int size) {

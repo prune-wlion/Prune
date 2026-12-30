@@ -95,6 +95,18 @@ const char* stage(Step s){
     return words[s];
 }
 float Mind::draw(){random^=random<<13;random^=random>>17;random^=random<<5;return (random>>8)/16777216.f;}
+// Plan from the energy and need for quiet accumulated before falling
+// asleep. Never retime the nap as those needs recover or a friend wakes.
+float Mind::napSeconds(int hour,float roll,bool together,bool home)const{
+    const float tired=1-sat(needs[Energy]);
+    const float dark=sat((std::abs(hour-13)-6.f)/3.f);
+    const float comfort=(home?2.5f:0.f)+(together?3.f*traits[Affection]:0.f);
+    const float base=11.f+27.f*tired+6.f*sat(needs[Quiet])+9.f*dark+
+                     4.f*traits[Patience]-2.f*traits[Activity]+comfort;
+    // A restless doze has a shorter tail than a deeply tired sleeper.
+    const float u=2.f*sat(roll)-1.f;
+    return std::clamp(base+(6.f+7.f*tired)*u*(.7f+.3f*std::abs(u)),9.f,70.f);
+}
 float Mind::recall(const Text& what,double now)const{
     float v=0;
     for(const auto& a:memory)if(a.what==what)v=std::max(v,float(a.weight*std::exp((a.at-now)/52.)));
@@ -106,6 +118,7 @@ bool Context::ready(int i)const{
         a.pos.grounded()&&!a.bounce.spinning()&&a.motion.action()==Action::Idle;
 }
 Life::Life(unsigned s):seed(s?s:1){
+    pauses.random=(seed^0x91dcaf87u)|1u;
     m[0].traits={.33f,.91f,.44f,.60f,.14f};
     m[1].traits={.86f,.39f,.91f,.89f,.77f};
     m[0].needs={.82f,.74f,.48f,.42f,.49f,.47f};
@@ -166,6 +179,12 @@ void Life::pulse(){
 void Life::updateMind(Context w,int i,float dt){
     auto& a=m[i];auto& v=a.needs;auto& tr=a.traits;
     bool sleeping=w[i].asleep();
+    auto& body=w[i].motion;
+    if(body.needsNapPlan()){
+        const bool together=w.pair()&&(w.f.scene==Friendship::Nap||
+            (w[1-i].wantsSleep()&&w.distance()<=w.gap()*1.6f));
+        body.planNap(a.napSeconds(w.hour,body.napRoll(),together,false));
+    }
     if(a.sleeping!=sleeping){
         a.sleeping=sleeping;
         if(sleeping){remember(i,"入睡",i,.02f);++stats.naps;
@@ -231,7 +250,8 @@ void Life::move(Context w,int i,int at,float speed){
     if(lo>hi)return;
     at=std::clamp(at,lo,hi);
     if(std::abs(at-pos.x())<3)return;
-    if(i)pos.walkTo(at,speed);else pos.rollTo(at);
+    const float tempo=m[i].walkingTempo(activity);
+    if(i)pos.walkTo(at,speed*tempo);else pos.rollTo(at,tempo*std::min(1.f,speed/2.35f));
     m[i].node.walk=pos.moving();
 }
 
@@ -259,7 +279,7 @@ void Life::solo(Context w,int i,int goal){
             int d=w.pair()?-w.side(i):(pos.x()>(pos.maxX()+pos.minX())/2?1:-1);
             set(PeekAhead);climb=d;climbDelay=95+75*a.draw();
             int edge=d<0?pos.minX():pos.maxX();
-            if(pos.x()!=edge)pos.walkTo(edge,3.32f);
+            if(pos.x()!=edge)pos.walkTo(edge,3.32f*a.walkingTempo(activity));
             a.node.walk=true;
         }else{
             if(visit)set(SeekFriend);
@@ -313,6 +333,17 @@ void Life::finish(Context w,int i){
     if(id==S(LetDown)&&(v[Mood]<.60f||v[Social]>.76f))a.deferred=Lonely;
     if(id==S(WakeStretch))a.deferred=MorningStretch;
     if(goal==Walk&&w.pair()&&w.distance()>5*w.gap()&&v[Social]>.65f)a.deferred=SeekFriend;
+    // A completed action already owns a rest interval. Spend part of it
+    // on a quiet afterthought, without changing anyone's next decision.
+    if(goal!=Nap&&goal!=React&&a.deferred<0&&v[Energy]>.21f&&activity<.57f&&
+       !link.active()&&w.f.scene==Friendship::Free&&w.ready(i)&&(i||w.green)){
+        const int family=goal==Walk?1:goal==Perform?2:goal==Relax||goal==Stay?3:0;
+        const auto& pos=w[i].pos;
+        int side=pos.x()<(pos.maxX()+pos.minX())/2?1:-1;
+        if(w.pair()&&w.distance()<w.gap()*1.5f)side=-w.side(i);
+        if(pauses.start(i,family,side,w.p.orbit.phase,a.wait,now))
+            log(Text(who(i))+" · "+flair::catalogue[pauses.scene[i].id].name);
+    }
     ++stats.completions;lastProgress=now;
 }
 void Life::decide(Context w,int i){
@@ -430,11 +461,15 @@ void Life::approach(Context w){
         // Close long distances from both ends. Neither can cross the other
         // since the endpoints reserve the whole final interaction space.
         int remaining=w.distance()-space;
-        int dx=int(std::round(remaining*(.32f+.38f*m[i].draw())));
+        // Share the distance in proportion to each partner's willingness.
+        // Neither pet inherits the other's pace, even on a shared approach.
+        const float willing0=m[0].walkingTempo(activity),willing1=m[1].walkingTempo(activity);
+        const float share=(i?willing1:willing0)/(willing0+willing1);
+        int dx=int(std::round(remaining*(share+.14f*(m[i].draw()-.5f))));
         int aim[2]{};
         aim[i]=w[i].pos.x()+w.side(i)*dx;
         aim[j]=w[j].pos.x()+w.side(j)*(remaining-dx);
-        w.p.pos.rollTo(aim[0]);w.z.pos.walkTo(aim[1],3.12f);
+        w.p.pos.rollTo(aim[0],willing0);w.z.pos.walkTo(aim[1],3.12f*willing1);
         for(int k:{0,1})m[k].node.walk=w[k].pos.moving();
         link.deadline=std::clamp(6.f+remaining/(3.8f*std::min(w.p.pos.height(),w.z.pos.height())),8.f,62.f);
         return;
@@ -450,6 +485,11 @@ bool Life::request(Context w,int i,int goal,bool forced){
     if(!w.enabled||link.active()||w.focus||w.busy||w.f.scene!=Friendship::Free||
        !w.ready(i)||(!forced&&m[i].node.id>=0)||(goal==Pass&&!w.green)||
        (goal!=Use&&(!w.pair()||w[j].wantsSleep())))return false;
+    // On stage a hand or a fold already has a physical prop. Allow
+    // independent decisions, but wait for the grip to be released before
+    // starting another shared activity or taking over the prop layer.
+    if(!forced)for(const auto& turn:pauses.scene)
+        if(turn.active()&&turn.duration>=4.f)return false;
     if(goal==Use||goal==Share||goal==Help){
         if(std::all_of(pulled.begin(),pulled.end(),[](bool used){return used;}))pulled.fill(false);
         int k=int(m[i].draw()*20);
@@ -653,11 +693,32 @@ void Life::release(Context w,bool ok){
         a.node={};
     }
     log(ok?"收势，释放占用":"各自安静一会儿");
+    if(ok&&!local&&link.goal!=JoinNap&&w.pair()&&w.green&&w.ready(0)&&w.ready(1)&&
+       w.f.scene==Friendship::Free&&activity<.64f&&w.distance()>=Friendship::contact(w.p,w.z)&&
+       w.distance()<=2.65f*w.gap()){
+        const int family=link.goal==Concert?2:(link.goal==PlayTogether||link.goal==Joke)?1:
+            (link.goal==Console||link.goal==Help||link.goal==Repair)?3:0;
+        if(pauses.start(2,family,w.side(0),w.p.orbit.phase,std::min(m[0].wait,m[1].wait),now))
+            log(Text("一起 · ")+flair::catalogue[pauses.scene[0].id].name);
+    }
     ++stats.completions;lastProgress=now;
     prop={};link={};
 }
 void Life::interrupt(Context w,const char* why){
-    if(active()||climb){
+    interruptActors(w,3,why);
+}
+void Life::interruptActors(Context w,unsigned actors,const char* why){
+    actors&=3u;
+    if(!actors)return;
+    // A proposed invitation owns only the initiator until the reply. A
+    // solo prop has a single owner for its whole lifetime. An accepted
+    // joint routine must release both tracks and reclaim any shared prop.
+    const unsigned leader=1u<<link.lead;
+    const bool cancelLink=link.active()&&(link.goal!=Use||(actors&leader));
+    if(cancelLink&&link.goal!=Use)actors|=link.step==Asking?leader:3u;
+    if(actors==3||(pauses.scene[0].active()&&pauses.scene[0].pair()))pauses.stop();
+    else pauses.scene[actors==2]={};
+    if(cancelLink||((actors&2)&&(climb||m[1].node.id>=0))||((actors&1)&&m[0].node.id>=0)){
         if(prop.item>=0&&(link.step==Catching||link.step==Missing||link.step==HideBall||
            link.step==Seeking||link.step==Found||link.step==Returning||
            (link.step==Using&&link.goal!=Use))){
@@ -665,10 +726,14 @@ void Life::interrupt(Context w,const char* why){
             remember(prop.home,"收回物品",prop.home,0,why);
         }
         interruption=why;log(Text("暂停 · ")+why);++stats.interruptions;
-        const bool closeWipe=link.step==OldScene&&w.f.scene==Friendship::Secret&&w.f.secret==11&&
-               w.pair()&&!w.f.orbWipe&&w.distance()<Friendship::contact(w.p,w.z);
+        // Peek and close-up ink wiping both bring their projected centres
+        // together. Release that contact before returning to free movement.
+        const bool closeContact=link.step==OldScene&&w.pair()&&
+            (w.f.scene==Friendship::Peek||
+             (w.f.scene==Friendship::Secret&&w.f.secret==11&&!w.f.orbWipe))&&
+            w.distance()<Friendship::contact(w.p,w.z);
         if(link.step==OldScene&&w.f.automaticAct&&w.f.scene!=Friendship::Nap)w.f.stop();
-        for(int i:{0,1}){
+        for(int i:{0,1})if(actors&(1u<<i)){
             auto& a=m[i];
             if(a.node.id>=0){
                 if(a.node.walk||link.step==OldScene)w[i].stopTravel();
@@ -677,10 +742,14 @@ void Life::interrupt(Context w,const char* why){
             }
             a.node={};a.wait=.57f+.75f*a.draw();
         }
-        lastProgress=now;link={};prop={};climb=0;forceLose=false;
-        if(closeWipe&&w.f.scene==Friendship::Free&&!w.p.pos.dragging()&&!w.z.pos.dragging())
+        lastProgress=now;
+        if(actors&2)climb=0;
+        if(cancelLink||actors==3){
+            link={};prop={};forceLose=false;
+            socialDelay=2;
+        }
+        if(closeContact&&w.f.scene==Friendship::Free&&!w.p.pos.dragging()&&!w.z.pos.dragging())
             w.f.scene=Friendship::Withdraw;
-        socialDelay=2;
     }
 }
 void Life::updateProp(Context w,float dt){
@@ -770,6 +839,18 @@ void Life::tick(float dt,Context w){
         wasEnabled=false;lastProgress=now;return;
     }
     wasEnabled=true;
+    // The handoff can also start between ticks (e.g. a pointer response).
+    // Repeated masks are inert once their actor has relinquished the node.
+    if(w.reserved)interruptActors(w,w.reserved,"交给独立交互");
+    for(int i:{0,1}){
+        auto& scene=pauses.scene[i];
+        if(!scene.active())continue;
+        if(link.active()||!w.ready(i)||w.f.scene!=Friendship::Free||m[i].node.id>=0||
+           (!i&&!w.green)||(scene.pair()&&(!w.pair()||w.side(i)!=scene.side))){
+            if(scene.pair())pauses.stop();
+            else scene={};
+        }else scene.age+=dt;
+    }
     for(int i=0;i<=int(w.both);++i){
         if(w.reserved&(1u<<i))continue;
         auto& a=m[i];const float u=screenU(w[i].pos);
@@ -779,13 +860,15 @@ void Life::tick(float dt,Context w){
     }
     if(link.active()&&((!w.pair()&&link.goal!=Use)||(link.goal==Pass&&!w.green)||
        (link.step!=OldScene&&(w[link.lead].wantsSleep()||(link.goal!=Use&&w[link.other()].wantsSleep()))))){
-        interrupt(w,"同伴休息或资源不可用");return;
+        interruptActors(w,1u<<link.lead,"同伴休息或资源不可用");return;
     }
     if(link.active()){
         link.time+=dt;
         if(link.time>link.deadline){
             ++stats.timeouts;remember(link.lead,"等待超时",link.other(),-.056f,"未完成");
-            interrupt(w,"等待超时");return;
+            // An unanswered offer can expire while the other pet is still
+            // resting. Only an accepted activity owns both residents.
+            interruptActors(w,1u<<link.lead,"等待超时");return;
         }
     }
     for(int i:{0,1}){
@@ -825,8 +908,16 @@ void Life::tick(float dt,Context w){
     stats.longest=std::max(stats.longest,now-lastProgress);
 }
 bool Life::pose(Context w,int i,Pose& pose,OrbPoint& ball)const{
+    if(w.reserved&(1u<<i))return false;
     const auto& n=m[i].node;
-    if(n.id<0||w[i].wantsSleep()||w[i].pos.moving()||link.step==OldScene||w[i].pos.dragging())return false;
+    if(n.id<0){
+        const auto& scene=pauses.scene[i];
+        if(!scene.active()||!w.enabled||w.busy||w.focus||w.f.queued||link.active()||
+           w.f.scene!=Friendship::Free||!w.ready(i)||(!i&&!w.green))return false;
+        if(scene.pair()&&(!w.pair()||!w.green||!w.ready(1-i)||m[1-i].node.id>=0||w.side(i)!=scene.side))return false;
+        return scene.apply(i,pose,ball);
+    }
+    if(w[i].wantsSleep()||w[i].pos.moving()||link.step==OldScene||w[i].pos.dragging())return false;
     if(n.id>=original&&n.id<added){
         int side=n.side;
         if(prop.present&&link.goal==Use&&i==prop.home)side=prop.x>w[i].pos.x()?1:-1;

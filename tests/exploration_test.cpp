@@ -20,11 +20,23 @@ int main(){
     Exploration ai;
     const double dt=1./30;
     {
-        // A timed return must leave the landing recovery alone on the floor.
+        // A visit is not revoked by a global sixty-second timeout. While
+        // taking a break the pet stays planted, then chooses its own route.
         int shelf=nearest(graph,{500,770});
         assert(ai.p.place(p.pos,s,graph,shelf,{500,770}));
         ai.agent[0].away=61;
+        ai.agent[0].delay=3.5;
         for(int j=0;j<85;++j)ai.update(dt,minds,w,s,graph,o);
+        assert(ai.p.bound&&!ai.p.flight()&&ai.p.surface==shelf);
+        assert(minds.m[0].initiative(0)<minds.m[1].initiative(0));
+        auto active=minds.m[0],quiet=active;
+        active.needs={1,1,1,1,0,0};quiet.needs={.1f,.3f,.2f,.1f,.2f,1};
+        assert(active.walkingTempo(0)>1.25f*quiet.walkingTempo(0));
+        assert(active.initiative(0)>active.initiative(.9f));
+        for(int j=0;j<30*45&&ai.p.bound;++j){
+            ai.update(dt,minds,w,s,graph,o);
+            for(auto* actor:{&p,&z}){actor->pos.tick(dt);actor->motion.tick(dt,0,0,false,0,0);}
+        }
         assert(!ai.p.bound&&p.pos.grounded());
         ai.reset(w);
     }

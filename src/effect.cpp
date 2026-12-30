@@ -1,4 +1,5 @@
 #include "effect.h"
+#include "sketch_director.h"
 #include "secret.h"
 #include "playthings.h"
 #include "toy_mesh.h"
@@ -15,6 +16,34 @@ void Effect::hide() {
     last_=-1;
     if(win_)ShowWindow(win_,SW_HIDE);
     capture_.hide();
+}
+void Effect::play(HWND owner,bool top,bool verify,Blocker p,Blocker z,const sketch::Director& show){
+    auto& src=show.stage.m;
+    auto& anchor=show.owner()?z:p;
+    if(!show.active()||src.indices.empty()||!anchor.renderer){hide();return;}
+    if(!setup(owner,top,verify,*anchor.renderer,L"Prune.Effect"))return;
+    const float scale=anchor.height/100,mid=show.cast==2?show.stage.gap*.5f:20.f;
+    float rx=show.cast==2?mid+101.f:148.f,ry=115.f;
+    for(const auto& v:src.vertices){
+        rx=std::max(rx,std::abs(v.p.x-mid)+3);
+        ry=std::max(ry,std::abs(v.p.y+95)+3);
+    }
+    int w=(int(std::ceil(2*rx*scale))+15)/16*16,h=(int(std::ceil(2*ry*scale))+15)/16*16;
+    const float floor=anchor.cy+.5f*anchor.height;
+    POINT dst{LONG(std::lround(anchor.cx+show.side*mid*scale))-w/2,LONG(std::lround(floor-95*scale))-h/2};
+    // The lamp uses canonical stage coordinates. Mirroring happens in
+    // the same projection as the skin depth prepass, not on a bitmap.
+    const float x=(w*.5f+show.side*(anchor.cx-dst.x-w*.5f))/scale,y=(floor-dst.y)/scale;
+    mesh_=src;
+    for(auto& v:mesh_.vertices){v.p.x+=x;v.p.y+=y;}
+    auto mask=[&](Blocker& b)->Blocker*{
+        if(!b.renderer||!b.pose||b.height<=0)return nullptr;
+        b.cx-=dst.x;b.cy-=dst.y;
+        return b.cx < -b.height||b.cx>w+b.height||b.cy < -b.height||b.cy>h+b.height?nullptr:&b;
+    };
+    auto& f=scene_.sculpted(mesh_,w,h,w/scale,h/scale,show.side,mask(p),mask(z),y);
+    upload(f,dst,verify);
+    last_=0;id_=300+show.cast*50+show.stage.id;side_=show.side;origin_=dst;
 }
 void Effect::life(HWND owner,bool top,bool verify,Blocker p,Blocker z,const life::Possession& obj,float phase) {
     int item=obj.item,side=obj.direction;

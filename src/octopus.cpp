@@ -1,4 +1,5 @@
 #include "octopus.h"
+#include "lid_rig.h"
 #include "motion.h"
 #include <algorithm>
 #include <array>
@@ -142,7 +143,7 @@ void tap(Vertex& a,float amount,float contact) {
     const float inv=1/std::sqrt(sq(a.nx)+sq(a.ny)+sq(a.nz));
     a.nx*=inv;a.ny*=inv;a.nz*=inv;
 }
-void eyes(Vertex* o,const Pose& p) {
+void eyes(Vertex* o,const Pose& p,const FaceRig& rig) {
     float bend=std::clamp(p.curl,-1.f,1.f);
     float arc=std::abs(bend);
     float height=std::clamp(.163f*p.eyeOpen,.032f,.23f);
@@ -157,6 +158,7 @@ void eyes(Vertex* o,const Pose& p) {
             float y=.061f+.042f*p.gazeY+v*radius+bend*((bend<0?.104f:.064f)*t*t-.044f);
             // Only the caught expression pinches both eyes towards the centre.
             y+=.086f*side*t*p.irritation;
+            if(rig.weight>0)rig.deform(true,side>0,u,v,p,x,y);
             float z=rz*std::sqrt(std::max(.001f,1-sq(x/rx)-sq((y-cy)/(1-cy))));
             *o++=vertex({x,y,z+.0065f},{x/sq(rx),(y-cy)/sq(1-cy),z/sq(rz)},5);
         };
@@ -176,6 +178,9 @@ Mesh makeOctopus() {
     return m;
 }
 void shapeOctopus(Mesh& mesh,const Pose& p,float time,float energy,float gait,float stride) {
+    shapeOctopus(mesh,p,time,energy,gait,stride,{});
+}
+void shapeOctopus(Mesh& mesh,const Pose& p,float time,float energy,float gait,float stride,const FaceRig& rig) {
     const auto& rest=basis();
     const float strength=std::min(1.f,std::abs(gait));
     const float tapping=(1-strength)*(1-clamp(std::abs(p.rub)));
@@ -226,6 +231,6 @@ void shapeOctopus(Mesh& mesh,const Pose& p,float time,float energy,float gait,fl
         }
     }
     mesh.vertices[0]=rest.v[0];mesh.vertices[skin-1]=rest.v[skin-1];
-    eyes(mesh.vertices.data()+skin,p);
+    eyes(mesh.vertices.data()+skin,p,rig);
 }
 } // namespace prune

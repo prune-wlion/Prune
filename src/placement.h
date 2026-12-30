@@ -44,6 +44,7 @@ public:
     void stopWalk() { walkSpeed_ = 0; }
     bool walking() const { return walkSpeed_ > 0; }
     void rollTo(int targetX);
+    void rollTo(int targetX,float tempo);
     bool rolling() const { return external_?externalRoll_:roll_.elapsed<roll_.duration; }
     void bounce(float direction);
     void hop(float direction);

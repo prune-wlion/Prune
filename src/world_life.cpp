@@ -1,6 +1,7 @@
 #include "nest_reach.h"
 #include "room_space.h"
 #include "world_life.h"
+#include "world_weather_motion.h"
 #include "life.h"
 #include "nest_camera.h"
 #include <cmath>
@@ -14,7 +15,16 @@ constexpr float clearance[FurnCount]={0,0,46,0,0,48,56,54,36,0};
 constexpr int playsAt[ToyCount]={Rug,Rug,Plant,Sofa,Desk,Pouf,Sofa,Cushion,Desk,Rug,Plant,Bed};
 constexpr HomeMove onFurniture[FurnCount]={Sleep,BouncePouf,SwitchLamp,Lounge,PatRug,TendPlant,Polish,Sort,Draw,CurlUp};
 constexpr Tale weatherTales[8]={Cover,Breeze,Autumn,Frost,Stargaze,Prism,Sparks,Evening};
-constexpr int watchAt[8]={Sofa,Plant,Rug,Pouf,Sofa,Pouf,Rug,Lamp};
+constexpr const wchar_t* sharedView[8]={
+    L"Prune 的绿球点着雨滴，zy 在两声之间轻轻补了一拍。",
+    L"Prune 被风牵得一歪，zy 伏下身子，往它那边靠了靠。",
+    L"绿球绕出了落叶打转的样子，zy 也试着左右摇了一圈。",
+    L"zy 忍不住打了个喷嚏，Prune 吓了一跳。后来两只都笑了。",
+    L"zy 指给 Prune 看那道流星。它们先后闭上眼睛许了愿。",
+    L"Prune 举起绿球，zy 抬起一侧的触手，比划彩虹的两端。",
+    L"绿球跟着窗外的小光点起伏，zy 眨了眨眼睛回应它。",
+    L"Prune 收低了绿球。zy 缩起触手，两只挨在一起安静地听着彼此呼吸。"
+};
 constexpr int weatherToy[8]={Umbrella,Kite,Flower,Shell,Star,Book,Lantern,Lantern};
 constexpr const wchar_t* gestures[]={
     L"歇脚",L"赶路",L"爬上睡阁",L"攀上软座",L"滑下座沿",L"取出",L"放回",L"等一等",L"打招呼",L"递过去",L"接过来",
@@ -41,6 +51,30 @@ float xBound(float x){return std::clamp(x,34.f,W-34.f);}
 bool atHome(const State& s,int i){return s.pet[i].site==Inside&&s.pet[i].intent>=0;}
 bool quiet(const State& s){return (s.focus&&s.prefs.focusQuiet)||s.busy||(s.fullscreen&&s.prefs.fullscreen);}
 bool dark(const State& s){return s.phase==Midnight||s.phase==Dusk;}
+bool doorAvailable(const State& s){
+    return s.autonomous&&!s.fullscreen&&!s.busy&&!s.focus&&!s.invitation&&(s.open||s.prefs.autoDoor);
+}
+// The host excludes home residents from the desktop Mind tick. Here a nap,
+// a quiet afternoon, an active climb and being left alone have different costs.
+void indoorNeeds(const State& s,life::Life& life,int i,HomeMove step,float dt){
+    auto& m=life.m[i];auto& n=m.needs;
+    if(step==Sleep){
+        n[life::Energy]=sat(n[life::Energy]+.020f*dt);
+        n[life::Quiet]=sat(n[life::Quiet]-.009f*dt);
+        return;
+    }
+    if(!s.autonomous)return;
+    const auto& t=m.traits;
+    const bool rest=step==Lounge||step==CurlUp||step==MoonBath||step==Read;
+    const bool active=step==Stride||step==Travel||step==CozyPair||step==CozySolo;
+    m.flinch=std::max(0.f,m.flinch-dt);
+    n[life::Energy]=sat(n[life::Energy]+dt*(rest?.002f:-(.0007f+.0017f*active+.0005f*dark(s))));
+    n[life::Quiet]=sat(n[life::Quiet]+dt*(rest?-.008f:.0006f+.001f*active+.0012f*life.activity));
+    n[life::Social]=sat(n[life::Social]+dt*(.0007f+.0024f*t[life::Affection]+.001f*!atHome(s,1-i)));
+    n[life::Curiosity]=sat(n[life::Curiosity]+dt*(.002f+.005f*t[life::Interest]));
+    n[life::Play]=sat(n[life::Play]+dt*(.002f+.005f*t[life::Activity])*(dark(s)?.72f:1.f));
+    n[life::Mood]=mix(n[life::Mood],i?.75f:.70f,1-std::exp(-dt*.009f));
+}
 // Logical Y distinguishes the living area and the foreground for the
 // scheduler. Only the loft changes elevation. All distances below are in
 // room units, before camera rotation. No screen projection enters the route.
@@ -186,10 +220,32 @@ void WorldLife::weather(State& s,Weather w){
     if(w<Clear||w>Moonlight)return;
     if(w!=s.weather)s.weatherPower=0;
     s.weather=w;
+    weatherStart=s.time;weatherPairAt=s.time+.24;
     weatherEnd=s.time+(w==Shooting?37+13*random():66+54*random());
     nextWeather=weatherEnd+(160+280*random())/(s.prefs.environment==2?1.8f:1.f);
     if(w!=Clear)restWeather[w]=weatherEnd+320;
     for(auto& a:r)a.noticed=Clear;
+}
+bool WorldLife::observeWeather(State& s,int actors,bool front){
+    if(actors<1||actors>3||s.weather<=Clear||s.weather>Moonlight||
+       !s.prefs.environment||s.editing||pair.lead>=0||queuedPair>=0)return false;
+    for(int i:{0,1})if(actors&(1<<i)){
+        const auto& a=r[i];const auto& p=s.pet[i];
+        if(!a.inside||!atHome(s,i)||a.step!=Idle||a.plan.place>=0||a.next.place>=0||
+           a.partner>=0||p.toy>=0||p.intent!=0)return false;
+    }
+    if(actors==3){
+        pair={s.weather==Shooting||s.weather==Snow?1:0,-1,weatherTales[s.weather-1]};
+        lastSharedWeather=s.weather;
+    }
+    for(int i:{0,1})if(actors&(1<<i)){
+        auto& a=r[i];
+        a.plan={front?Rug:Plant,-1,HomeMove(RainWatch+s.weather-1),actors==3?(i?1:-1):0};
+        a.plan.sky=s.weather;a.plan.front=front;
+        a.pause=0;a.lastFront=front;
+        if(actors==3)a.partner=1-i;
+    }
+    return true;
 }
 void WorldLife::environment(State& s,life::Life& life,float dt){
     if(s.prefs.environment<=0){
@@ -216,7 +272,8 @@ void WorldLife::environment(State& s,life::Life& life,float dt){
     }
     if(s.weather==Clear)return;
     const float peak=(s.prefs.environment==2?1.f:.78f)*(quiet(s)?.55f:1);
-    s.weatherPower=std::min(s.weatherPower+dt*.37f,peak*smooth(float((weatherEnd-s.time)/3.)));
+    const float target=peak*smooth(float((weatherEnd-s.time)/3.));
+    s.weatherPower+=std::clamp(target-s.weatherPower,-.56f*dt,.37f*dt);
     for(int i:{0,1}){
         auto& m=life.m[i];
         if(s.weather==Rain||s.weather==Moonlight){
@@ -320,7 +377,7 @@ void WorldLife::use(State& s,int i,int place,int item){
     if(item>=0&&(s.pet[1-i].toy==item||b.plan.item==item||b.next.item==item))i=1-i;
     auto& p=s.pet[i];auto& a=r[i];
     a.next={place,item,item>=0?toyAct(item):onFurniture[place],0,true};
-    a.pause=0;a.stay=std::max(a.stay,a.residence+20);
+    a.pause=0;a.settleUntil=std::max(a.settleUntil,a.residence+20);
     if(p.site==Desktop)p.intent=1;
 }
 void WorldLife::peek(State& s,int i){
@@ -331,11 +388,25 @@ void WorldLife::peek(State& s,int i){
     // The doorway occupies its own stretch of floor. Never credit furniture
     // preferences or wake a sleeper just to stage a greeting.
     a.next={FurnCount,-1,Beckon,0,true};
-    a.pause=0;a.stay=std::max(a.stay,a.residence+19);
+    a.pause=0;a.settleUntil=std::max(a.settleUntil,a.residence+19);
     a.quiet=float(invitedAt);
 }
 void WorldLife::begin(State& s,int i,HomeMove step,float duration,float x,float y){
     auto& p=s.pet[i];auto& a=r[i];
+    // Draw at the seat, never while walking or waiting. Both partners
+    // use the first resident's draw. Leave the behaviour RNG untouched.
+    if(a.plan.sky!=Clear&&step==a.plan.act){
+        const bool both=a.partner>=0;
+        if(!both||!i){
+            unsigned group=both?2:i;
+            unsigned seed=unsigned(std::fmod(std::abs(weatherStart),86400.)*7)+
+                unsigned(s.phase)*5+unsigned(a.plan.front)*2+unsigned(both?pair.lead:i);
+            auto w=a.plan.sky;
+            a.plan.motif=both?pane::choose(sharedViews,w,group,seed):
+                              pane::choose(a.soloViews,w,group,seed);
+            if(both)r[1].plan.motif=a.plan.motif;
+        }
+    }
     a.step=step;a.age=0;a.length=std::max(duration,.13f);
     a.fromX=p.x;a.fromY=p.y;a.targetX=x;a.targetY=y;
     if(step==Travel||step==Stride)a.face=x>p.x?1.f:-1.f;
@@ -347,8 +418,11 @@ void WorldLife::consider(State& s,life::Life& life,int i){
     auto& b=r[1-i];const auto& q=s.pet[1-i];
     auto& m=life.m[i];const auto& n=m.needs;
     const bool hushed=quiet(s)||b.step==Sleep;
-    const float rest=1-n[life::Energy]+.46f*n[life::Quiet]+.21f*(s.phase==Midnight)+.24f*quiet(s);
-    const float play=n[life::Play]+m.traits[life::Activity]*.34f;
+    const float drive=m.initiative(life.activity);
+    const float fatigue=1-ramp(n[life::Energy],.18f,.42f);
+    const float rest=1-n[life::Energy]+.46f*n[life::Quiet]+.21f*(s.phase==Midnight)+
+        .24f*quiet(s)+.72f*fatigue;
+    const float play=(n[life::Play]+m.traits[life::Activity]*.34f)*(.62f+.54f*drive);
     const float seek=n[life::Curiosity]+m.traits[life::Interest]*.32f;
     float score=-5;
     auto offer=[&](int place,int toy,HomeMove move,float benefit){
@@ -385,12 +459,16 @@ void WorldLife::consider(State& s,life::Life& life,int i){
     if(!i&&!quiet(s))offer(Rug,-1,HandWave,.51f*seek+.46f*play+.06f);
     offer(Cushion,-1,CurlUp,.71f*rest+.25f*(n[life::Mood]<.6f));
     if(s.phase==Dawn)offer(Rug,-1,Stretch,1.02f);
-    if(life.m[i].recall("家园/4",life.now)>.38f&&atHome(s,1-i)&&b.step!=Sleep)
-        offer(Sofa,-1,Comfort,.87f+life.bond[life::Friction]);
-    if((s.weather!=Clear&&s.weatherPower>.1f)&&s.weather!=a.noticed){
+    if(s.weather!=Clear&&s.weatherPower>.08f&&s.weather!=a.noticed&&
+       weatherEnd-s.time>10&&n[life::Energy]>.24f){
         int w=s.weather-1;
-        offer(watchAt[w],-1,HomeMove(RainWatch+w),1.17f+.27f*seek);
-        if(!quiet(s))offer(playsAt[weatherToy[w]],weatherToy[w],toyAct(weatherToy[w]),1.06f+.24f*seek);
+        // Visiting a window uses a real floor spot. When the other one is
+        // already reserved, take the free view instead of stacking bodies.
+        bool front=b.plan.sky!=Clear?!b.plan.front:random()<(a.lastFront?.31f:.67f);
+        auto action=HomeMove(RainWatch+w);
+        offer(front?Rug:Plant,-1,action,1.27f+.29f*seek+.13f*n[life::Mood]);
+        if(a.plan.act==action){a.plan.front=front;a.plan.sky=s.weather;}
+        if(!hushed)offer(playsAt[weatherToy[w]],weatherToy[w],toyAct(weatherToy[w]),.78f+.21f*seek);
     }
     if(!quiet(s)&&random()<.055f+.22f*m.traits[life::Mischief]&&n[life::Curiosity]>.42f)
         offer(Chest,Spindle,Search,1.12f+.15f*seek);
@@ -408,10 +486,28 @@ void WorldLife::consider(State& s,life::Life& life,int i){
         if(k==Drum)u+=.28f*m.recall("专注完成",life.now);
         offer(playsAt[k],k,toyAct(k),u);
     }
+    // The door is not a furniture index. Opening this option doesn't
+    // displace the best indoor plan unless going outside wins on utility.
+    if(doorAvailable(s)&&a.residence>=a.settleUntil&&n[life::Energy]>.26f&&n[life::Quiet]<.89f){
+        // A greeting or furniture request postpones going out, but does
+        // not reset how long this visit has felt. Otherwise a well-rested
+        // pet can be kept inside by successive short invitations.
+        const float novelty=.78f*ramp(a.residence,0,164)+.44f*ramp(a.residence,150,320);
+        const float change=novelty*(1-fatigue);
+        const float company=q.site==Desktop?n[life::Social]*life.bond[life::Closeness]:0;
+        const float outside=.22f+.75f*drive+.24f*seek+.16f*play+.19f*company+
+            .14f*n[life::Energy]+change+.51f*m.draw()-.28f*n[life::Quiet]-
+            .14f*dark(s)-.12f*p.habits[s.phase]-.15f*(s.weather==Rain||s.weather==Snow)-
+            .35f*fatigue;
+        if(outside>score){
+            a.plan={FurnCount,-1,Idle};
+            m.reason=company>.42f?"想去桌面找同伴":drive>.65f?"精力充足，出去转转":"换个地方探索";
+        }
+    }
 }
 // The reading area and the rug share a floor. The short ladder on the
 // left is the only transfer that needs exclusive use.
-bool WorldLife::approach(State& s,int i,float x,float y,int place){
+bool WorldLife::approach(State& s,int i,float x,float y,int place,float tempo){
     auto& p=s.pet[i];auto& a=r[i];
     int here=tierAt(p.y),there=tierAt(y);
     const float floor=floorY(here);
@@ -462,7 +558,8 @@ bool WorldLife::approach(State& s,int i,float x,float y,int place){
         Point reserved{};
         if(together&&busy.step==Travel&&busy.targetY>200)reserved={busy.targetX,busy.targetZ};
         if(together&&busy.plan.berth&&busy.plan.floor!=0&&busy.step!=Travel)
-            reserved={float(busy.plan.berth),busy.plan.floor==1?aisle:other.depth};
+            reserved={float(busy.plan.berth),busy.plan.sky!=Clear?supportZ[busy.plan.place]:
+                busy.plan.floor==1?aisle:other.depth};
         if(together&&busy.step==Dismount)reserved={other.x,aisle};
         if(together&&other.worldY>365&&busy.step!=Wait&&
            (busy.step!=Idle||(busy.plan.place>=0&&a.restTime<.85f))&&
@@ -495,7 +592,7 @@ bool WorldLife::approach(State& s,int i,float x,float y,int place){
         // The complete swept footprint has been checked. An untested
         // bow at this point would steer a clear leg back into the shelf.
         const bool hurry=a.plan.act==Beckon;
-        const float pace=hurry?(i?137.f:165.f):(i?109.f:151.f);
+        const float pace=hurry?(i?137.f:165.f):(i?109.f:151.f)*tempo;
         a.lengthXZ=std::hypot(direct,2.1f*std::hypot(a.arcX,a.arcZ));
         const float turn=std::abs(a.travelYaw)/pi;
         const float spin=a.lengthXZ/25.9f;
@@ -522,7 +619,7 @@ bool WorldLife::approach(State& s,int i,float x,float y,int place){
     }
     if(transit){
         float level=floorY(there==0?0:1);
-        const float pace=(i?129.f:156.f)*(quiet(s)?.84f:1.f);
+        const float pace=(i?129.f:156.f)*(quiet(s)?.84f:1.f)*tempo;
         begin(s,i,Stride,.46f+std::abs(level-floor)/pace,ladder,level);
         a.face=-1;return false;
     }
@@ -530,18 +627,24 @@ bool WorldLife::approach(State& s,int i,float x,float y,int place){
 }
 void WorldLife::route(State& s,life::Life& life,int i){
     auto& a=r[i];auto& p=s.pet[i];auto& b=r[1-i];auto& q=s.pet[1-i];
+    // Sample at the start of each leg. Never retime a trajectory that the
+    // companion already checked against its own swept footprint.
+    float tempo=s.autonomous&&!a.plan.direct?life.m[i].walkingTempo(life.activity):1.f;
     if(a.plan.place==FurnCount){
         const bool greet=a.plan.act==Beckon;
+        if(!greet&&(!doorAvailable(s)||life.m[i].needs[life::Energy]<.21f)){
+            a.plan={};a.pause=.32f;return;
+        }
         // Leave a passage outside the other resident’s swept footprint,
         // even if zy reaches the inner slot first.
         const float dock=i?116.f:56.f;
         const float x=greet?(doorFor(s).x>W/2?W-dock:dock):doorFor(s).x;
         a.plan.berth=short(x);a.plan.floor=1;
-        if(!approach(s,i,x,door.y,FurnCount))return;
+        if(!approach(s,i,x,door.y,FurnCount,tempo))return;
         p.furniture=-1;
         if(!greet){
             a.plan={};
-            if(!s.fullscreen&&!s.busy&&!s.focus&&!s.invitation&&s.autonomous&&(s.open||s.prefs.autoDoor))p.intent=-1;
+            p.intent=-1;
             return;
         }
         a.face=doorFor(s).x>W/2?1.f:-1.f;a.working=true;a.quiet=float(invitedAt);
@@ -579,6 +682,12 @@ void WorldLife::route(State& s,life::Life& life,int i){
     }
     const bool sideBySide=!put&&!get&&a.plan.slot;
     if(sideBySide)target=xBound(f.gx()+a.plan.slot*(a.plan.act==CozyPair?36.f:place==Sofa?29.f:32.f));
+    if(a.plan.sky!=Clear&&!put&&!get){
+        const float half=sideBySide?(a.plan.sky==Moonlight?30.f:35.f):19.f;
+        // Stand just to the right of the foreground tea tray. The front
+        // pane's centre line otherwise hides a third of Prune at zero yaw.
+        target=(a.plan.front?234.f:238.f)+(i?half:-half);
+    }
     // A prop is reached from its own docking spot, never from a berth
     // reserved for an unrelated activity by the previous trip.
     const float height=put||get?0:seat[place];
@@ -628,7 +737,7 @@ void WorldLife::route(State& s,life::Life& life,int i){
     target=float(a.plan.berth);
     a.plan.floor=short(f.tier);
     a.visited=f.gx();
-    if(!approach(s,i,target,y,place))return;
+    if(!approach(s,i,target,y,place,tempo))return;
     const float x=target;
     p.furniture=place;a.visited=f.gx();
     a.face=sideBySide?-float(a.plan.slot):off!=0?(target<f.gx()?1.f:-1.f):(target>W/2?-1.f:1.f);
@@ -648,11 +757,16 @@ void WorldLife::route(State& s,life::Life& life,int i){
         begin(s,i,move,6.f,x,y);return;
     }
     float seconds=4.7f+random()*2.5f;
-    if(move==Sleep)seconds=15+random()*14;
+    if(move==Sleep){
+        const bool joined=r[1-i].step==Sleep&&s.pet[1-i].site==Inside;
+        seconds=life.m[i].napSeconds(s.hour,random(),joined,true);
+        loftSleep.choose(life,s.hour,i,joined);
+    }
     if(move==CurlUp||move==Lounge||move==Read)seconds=7+random()*5;
     if(move==SwitchLamp||move==YieldSeat)seconds=3.5f;
     a.working=true;
-    begin(s,i,move,seconds*(i?.93f:1.08f),x,y);
+    begin(s,i,move,move==Sleep?seconds:a.plan.sky!=Clear?pane::durations[a.plan.sky]*(i?.97f:1.03f):
+          seconds*(i?.93f:1.08f),x,y);
 }
 
 void WorldLife::cancelPair(State& s){
@@ -664,6 +778,52 @@ void WorldLife::cancelPair(State& s){
         }
     }
 }
+// Each resident makes a bid using its own Mind stream. After saying
+// "later" the recipient has the initiative to come back when rested.
+int WorldLife::propose(const State& s,life::Life& life,bool sky,bool repair){
+    float best=0;
+    int lead=-1;
+    for(int i:{0,1}){
+        auto& m=life.m[i];const auto& n=m.needs;
+        if(n[life::Energy]<=.24f||n[life::Quiet]>.86f||m.flinch>.20f)continue;
+        const float curiosity=sky?.23f*n[life::Curiosity]+.08f*(s.weather==Shooting):
+            .13f*n[life::Play]+.07f*s.open;
+        const float bid=.09f+.26f*n[life::Social]+.19f*m.traits[life::Affection]+
+            .20f*m.initiative(life.activity)+.12f*life.bond[life::Trust]+curiosity-
+            .22f*n[life::Quiet]+.44f*repair+.18f*m.recall("小屋/等我一下",life.now)-
+            .36f*m.recall("小屋/留点空间",life.now)-.16f*(sky&&s.weather==lastSharedWeather)-
+            .90f*m.draw();
+        if(bid>best){best=bid;lead=i;}
+    }
+    return lead;
+}
+bool WorldLife::agree(const State& s,life::Life& life,int lead,HomeMove response,Weather sky){
+    // No resource, seat or route is assigned during the decision. A
+    // refusal never costs trust, even after a quarrel or during a meteor.
+    const int j=1-lead;
+    auto& m=life.m[j];const auto& n=m.needs;
+    const bool repair=response==CurlUp;
+    const bool energetic=response==CozyPair||response==PatRug||response==Sort;
+    const float affinity=sky!=Clear?.22f*n[life::Curiosity]:repair?.30f:
+        energetic?.20f*(n[life::Play]-.35f):.10f*(1-n[life::Energy]);
+    const float interest=.13f+.28f*n[life::Social]+.32f*m.initiative(life.activity)+
+        .14f*m.traits[life::Affection]+.22f*life.bond[life::Trust]+.08f*life.bond[life::Duet]+
+        affinity-.24f*n[life::Quiet]-.19f*life.bond[life::Friction];
+    const bool refuse=n[life::Energy]<=.24f||n[life::Quiet]>.86f||interest<.32f;
+    if(!refuse&&n[life::Energy]>(energetic?.39f:.32f)&&n[life::Quiet]<.72f&&
+       m.flinch<=.20f&&m.draw()<interest){
+        life.m[lead].reason=sky==Clear?"邀同伴一起活动":"想让同伴也看看窗外";
+        m.reason=repair?"愿意靠近和好":sky!=Clear?"一起去窗边看看":"接受同伴的邀请";
+        return true;
+    }
+    const char* reply=refuse?"我想自己休息":"待会儿再来";
+    m.reason=reply;
+    life.remember(j,refuse?"小屋/婉拒":"小屋/等我一下",lead,0,reply);
+    life.remember(lead,"小屋/留点空间",j,0,reply,refuse?1.f:.48f);
+    sharedAt=s.time+(refuse?55:14)+8*m.draw();
+    weatherPairAt=sharedAt;
+    return false;
+}
 void WorldLife::coordinate(State& s,life::Life& life,float dt){
     if(pair.lead>=0){
         pair.elapsed+=dt;
@@ -673,7 +833,8 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
         if(pair.ready==3&&r[0].step==Wait&&r[1].step==Wait){
             bool duet=r[0].plan.act==CozyPair;
             if(duet&&r[0].plan.play<0)r[0].plan.play=r[1].plan.play=drawPlay(2);
-            float duration=duet?6.f:pair.event==Souvenir?3.3f:6.5f;
+            float duration=r[0].plan.sky!=Clear?pane::durations[r[0].plan.sky]+.38f:
+                duet?6.f:pair.event==Souvenir?3.3f:6.5f;
             for(int k:{0,1}){
                 auto& a=r[k];a.working=true;
                 begin(s,k,a.plan.act,duration,s.pet[k].x,s.pet[k].y);
@@ -685,10 +846,27 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
         if(atHome(s,0)&&atHome(s,1))startPair(queuedPair);
         queuedPair=-1;return;
     }
-    if(!s.autonomous||!atHome(s,0)||!atHome(s,1)||s.time<sharedAt||quiet(s))return;
+    if(!s.autonomous||!atHome(s,0)||!atHome(s,1)||quiet(s)||s.invitation)return;
+    for(int i:{0,1}){
+        const auto& a=r[i];
+        if(a.next.place>=0||s.pet[i].toy>=0||a.step==Sleep||a.plan.act==Sleep||
+           s.pet[i].intent!=0||a.plan.direct)return;
+    }
+    if(s.weather!=Clear&&s.time>=weatherPairAt&&weatherEnd-s.time>12&&
+       s.weatherPower>.08f&&r[0].noticed!=s.weather&&r[1].noticed!=s.weather&&
+       life.bond[life::Friction]<.10f&&r[0].step==Idle&&r[1].step==Idle&&
+       r[0].plan.place<0&&r[1].plan.place<0){
+        weatherPairAt=s.time+13;
+        const int lead=propose(s,life,true,false);
+        if(lead>=0){
+            if(agree(s,life,lead,HomeMove(RainWatch+s.weather-1),s.weather)&&
+               observeWeather(s,3,random()<(r[lead].lastFront?.29f:.71f)))pair.lead=lead;
+            return;
+        }
+    }
+    if(s.time<sharedAt)return;
     for(int k:{0,1}){
         const auto& here=r[k];
-        if(here.next.place>=0||s.pet[k].toy>=0||here.step==Sleep||here.plan.act==Sleep)return;
         // If a companion is already taking a bow, wait for the nearby
         // closing beat rather than beginning a new routine over them.
         if(here.step!=Idle||here.plan.place>=0){
@@ -700,18 +878,12 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
             return;
         }
     }
-    const int i=random()<.32f?0:1,j=1-i;
-    const auto& a=life.m[i];const auto& b=life.m[j];
-    const float trust=life.bond[life::Trust],friction=life.bond[life::Friction];
-    const bool tired=b.needs[life::Energy]<.20f;
     sharedAt=s.time+24+random()*15;
-    const bool repair=s.time<repairUntil||friction>.07f||b.needs[life::Mood]<.5f;
-    if(!repair&&s.weather!=Shooting&&
-       (tired||random()>.25f+.34f*trust+.52f*a.needs[life::Social]-.15f*b.needs[life::Quiet])){
-        life.remember(i,"暂时各忙各的",j,0,"晚一点再来");
-        return;
-    }
-    // The same offer is accepted, deferred, or turns into a peace offering.
+    const bool friction=s.time<repairUntil||life.bond[life::Friction]>.07f;
+    const int i=propose(s,life,false,friction);
+    if(i<0)return;
+    const auto& a=life.m[i];const auto& b=life.m[1-i];
+    const bool repair=friction||b.needs[life::Mood]<.5f;
     int place=Sofa,item=-1;
     Tale focus=Reunion;
     HomeMove giver=Lounge,friendMove=Lounge;
@@ -720,13 +892,15 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
         s.pet[0].likes[favorite(s.pet[0].likes)]>.15f;
     if(repair){
         focus=Peace;giver=Comfort;friendMove=CurlUp;
-    }else if(s.weather==Shooting){focus=Stargaze;giver=friendMove=FollowStar;}
-    else if(s.weather==Rain){focus=Cover;giver=Shelter;item=Umbrella;friendMove=RainWatch;}
+    }else if(s.weather==Rain&&r[0].noticed!=Rain&&r[1].noticed!=Rain){
+        focus=Cover;giver=Shelter;item=Umbrella;friendMove=RainWatch;
+    }
     else if(a.recall("家园/4",life.now)>.18f&&random()<.7f){
         focus=Peace;giver=Comfort;friendMove=CurlUp;
     }
-    else if(!tired&&a.needs[life::Energy]>.2f&&random()<(s.open?.58f:.37f)){
-        startPair(-1);return;
+    else if(a.needs[life::Energy]>.36f&&random()<(s.open?.58f:.37f)){
+        if(agree(s,life,i,CozyPair)){startPair(-1);pair.lead=i;}
+        return;
     }
     else if(!dark(s)&&random()<.10f+.28f*s.pet[i].favorites[Drum]+.12f*life.bond[life::Duet]){
         focus=Accompaniment;place=Rug;giver=DrumBeat;item=Drum;friendMove=PatRug;
@@ -739,6 +913,7 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
         item=favorite(s.pet[i].favorites);
         if(s.pet[i].favorites[item]==0)item=int(random()*ToyCount);
     }else if(random()<.52f){focus=Tidy;place=Rug;giver=Sweep;friendMove=Sort;}
+    if(!agree(s,life,i,friendMove))return;
     pair={i,item,focus};
     for(int k:{0,1}){
         r[k].partner=1-k;r[k].pause=0;
@@ -816,6 +991,10 @@ void WorldLife::complete(State& s,life::Life& life,int i){
         case Tidy:detail=who(lead)+L"把绒毛拢到一起，搭档顺着毯边理平。";break;
         default:detail=step==CozyPair?L"两只一起在绒毯上配合着玩了一阵。":L"两只在家里碰了头，挨着彼此坐了一会儿。";break;
         }
+        if(a.plan.sky!=Clear){
+            detail=a.plan.motif?pane::detailName(a.plan.motif):sharedView[a.plan.sky-1];
+            for(auto& resident:r)resident.noticed=a.plan.sky;
+        }
         story(s,life,pair.event,3,detail);
         cancelPair(s);sharedAt=s.time+34+random()*46;return;
     }
@@ -826,14 +1005,14 @@ void WorldLife::complete(State& s,life::Life& life,int i){
     if(s.weather!=Clear&&a.noticed!=s.weather&&
        (step==RainWatch+s.weather-1||item==weatherToy[s.weather-1])){
         int w=s.weather-1;a.noticed=s.weather;
-        story(s,life,weatherTales[w],1<<i,who(i)+L"在"+furnName(place)+L"旁"+homeMoveName(step)+L"。");
+        story(s,life,weatherTales[w],1<<i,a.plan.motif?std::wstring(pane::detailName(a.plan.motif)):
+              who(i)+L"在"+furnName(place)+L"旁"+homeMoveName(step)+L"。");
     }else if(step==SwitchLamp&&dark(s))story(s,life,Evening,1<<i,who(i)+L"去碰了碰小夜灯的开关。");
     else if(step==Stretch)story(s,life,Sunrise,1<<i,who(i)+L"在地毯上慢悠悠地伸了个懒腰。");
     else if(step==Sort||step==Polish)story(s,life,Tidy,1<<i,who(i)+L"把"+furnName(place)+L"又整理了一遍。");
     else if(b.step==Sleep)story(s,life,Hush,3,who(i)+L"把动静放轻，没吵醒熟睡的朋友。");
     else if(place>=0&&p.likes[place]>.48f)story(s,life,Familiar,1<<i,who(i)+L"又挑中了"+furnName(place)+L"。");
     if(step==Sleep)m.napLock=30;
-    if(step==Comfort)life.alter(life::Friction,-.065f);
     a.plan={};a.pause=(p.toy>=0?.27f:1.2f+random()*3.5f);
 }
 
@@ -870,9 +1049,12 @@ void WorldLife::tick(State& s,life::Life& life,float dt){
         auto& a=r[i];auto& p=s.pet[i];
         if(a.inside!=atHome(s,i)){
             Plan pending=a.next;p.play=-1;
-            a=Resident{};a.inside=atHome(s,i);
+            const auto views=a.soloViews;
+            a=Resident{};a.inside=atHome(s,i);a.soloViews=views;
             if(a.inside){
-                a.next=pending;a.stay=53+random()*68+42*p.habits[s.phase]+18*dark(s);
+                a.next=pending;
+                const float drive=life.m[i].initiative(life.activity);
+                a.settleUntil=25+26*(1-drive)+17*p.habits[s.phase]+10*dark(s);
                 a.pause=.28f;
                 p.toy=-1;p.toyScale=0;p.furniture=-1;
                 life.remember(i,"进了小屋",i,.02f);
@@ -883,30 +1065,37 @@ void WorldLife::tick(State& s,life::Life& life,float dt){
         }
         if(p.site!=Desktop||!s.autonomous||p.intent||s.time<nextHome[i])continue;
         auto& m=life.m[i];auto& n=m.needs;
-        if(s.fullscreen||s.busy||s.focus||m.sleeping||life.link.active()||!m.node.interruptible()){
+        if(!doorAvailable(s)||m.sleeping||life.link.active()||!m.node.interruptible()){
             nextHome[i]=s.time+8;continue;
         }
         bool join=atHome(s,1-i);
-        const float utility=.46f+.31f*(1-n[life::Energy])+.13f*n[life::Quiet]+
-            .13f*p.habits[s.phase]+.24f*join*life.bond[life::Trust]+.1f*dark(s)+.12f*(s.weather==Rain);
-        if(random()<utility)p.intent=1;
+        const float utility=.26f+.32f*(1-m.initiative(life.activity))+.28f*(1-n[life::Energy])+
+            .21f*n[life::Quiet]+.13f*p.habits[s.phase]+.32f*join*n[life::Social]*life.bond[life::Trust]+
+            .1f*dark(s)+.12f*(s.weather==Rain);
+        if(m.draw()<utility)p.intent=1;
         nextHome[i]=s.time+22+random()*38;
         if(p.intent&&s.pet[1-i].site==Desktop&&life.bond[life::Closeness]>.54f&&random()<.43f)
-            nextHome[1-i]=s.time+3.2+random()*4.5;
+            nextHome[1-i]=std::min(nextHome[1-i],s.time+3.2+random()*4.5);
     }
     // Claim the doorway before a fresh toy trip or a new pair routine
     // can take this frame. A resident already holding a toy finishes first.
     if(s.invitation)for(int i:{0,1})
         if((s.inviter&(1<<i))&&r[i].quiet<invitedAt)peek(s,i);
+    // A closing sky cancels the intention, never a physical step. Finish
+    // walking to the current waypoint, then reconsider with both feet down.
+    for(int i:{0,1}){
+        auto& a=r[i];
+        if(a.plan.sky==Clear||a.plan.sky==s.weather)continue;
+        if(a.partner>=0){cancelPair(s);break;}
+        if(a.working){a.step=Idle;a.working=false;s.pet[i].action=Idle;}
+        a.plan={};a.pause=.55f;
+    }
     coordinate(s,life,dt);
     for(int i:{0,1}){
-        auto& a=r[i];auto& p=s.pet[i];auto& m=life.m[i];
+        auto& a=r[i];auto& p=s.pet[i];
         if(!atHome(s,i))continue;
         a.residence+=dt;
-        if(a.step==Sleep){
-            m.needs[life::Energy]=sat(m.needs[life::Energy]+.020f*dt);
-            m.needs[life::Quiet]=sat(m.needs[life::Quiet]-.009f*dt);
-        }
+        indoorNeeds(s,life,i,a.step,dt);
         bool idle=a.step==Idle;
         if(a.next.place>=0&&a.partner<0&&a.step!=CozySolo&&(idle||a.working)){
             // Finish a physical step before redirecting; wake gently from a contact.
@@ -924,18 +1113,16 @@ void WorldLife::tick(State& s,life::Life& life,float dt){
                     peek(s,i);
                     if(a.next.act==Beckon){a.plan=a.next;a.next={};}
                 }else if(a.plan.place<0&&p.toy<0&&s.autonomous&&a.partner<0){
-                    if(a.residence>=a.stay&&!s.fullscreen&&!s.busy&&!s.focus&&!s.invitation&&(s.open||s.prefs.autoDoor)){
-                        a.plan={FurnCount,-1,Idle};
-                    }else consider(s,life,i);
+                    consider(s,life,i);
                 }
                 if(a.plan.place>=0||p.toy>=0)route(s,life,i);
             }
         }
         if(a.step!=Idle){
             a.age=std::min(a.age+dt,a.length);
-            paint(s,i,dt);
+            paint(s,i,dt,life.m[i]);
             if(a.age>=a.length)complete(s,life,i);
-        }else paint(s,i,dt);
+        }else paint(s,i,dt,life.m[i]);
     }
 }
 
@@ -943,6 +1130,27 @@ void WorldLife::hand(const State& s,OrbPoint& hand)const{
     const auto& p=s.pet[0];
     if(!atHome(s,0))return;
     if(p.toy>=0){reach::carry(p,p.pose,hand);return;}
+    if(p.action==Sleep){
+        slumber::guide(hand,loftSleep.hand,loftSleep.reach);
+        return;
+    }
+    const auto& resident=r[0];
+    if(p.action==Travel&&p.toy<0)resident.walks.hand(hand,p.weight);
+    if(resident.weatherReach>.001f){
+        const auto& dest=resident.weatherHand;
+        const auto f=resident.weatherReach;
+        const auto radius=[](OrbPoint v){return std::hypot(v.x,v.y,v.z);};
+        const auto start=radius(hand),end=radius(dest);
+        const float alignment=(hand.x*dest.x+hand.y*dest.y+hand.z*dest.z)/std::max(.01f,start*end);
+        hand.x=mix(hand.x,dest.x,f);
+        // Opposite directions travel via the top of the fruit. Interpolate
+        // the radius separately so descending past the equator never snaps.
+        hand.y=mix(hand.y,dest.y,f)+5.28f*f*(1-f)*smooth((.66f-alignment)/1.33f);
+        hand.z=mix(hand.z,dest.z,f);
+        const float scale=mix(start,end,f)/std::max(.01f,radius(hand));
+        hand.x*=scale;hand.y*=scale;hand.z*=scale;
+        return;
+    }
     const float u=p.phase;
     float x=0,y=0,z=1.12f,f=p.weight;
     if(p.action==HandWave){
@@ -1014,7 +1222,7 @@ void WorldLife::hand(const State& s,OrbPoint& hand)const{
     hand.x=mix(hand.x,x,f);hand.y=mix(hand.y,y,f);hand.z=mix(hand.z,z,f);
 }
 
-void WorldLife::paint(State& s,int i,float dt){
+void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
     auto& a=r[i];auto& p=s.pet[i];const auto& q=s.pet[1-i];
     const auto step=a.step;
     const float u=step==Idle?0:sat(a.age/a.length);
@@ -1091,6 +1299,9 @@ void WorldLife::paint(State& s,int i,float dt){
         p.worldY-=7*reach::arc(surface);
         a.stride=reach::climb(t)*pi*6;
     }
+    const float distance=std::hypot(p.x-oldX,p.depth-oldDepth);
+    a.walks.tick(dt,i,walking&&p.toy<0?d*distance/(std::max(dt,.001f)*(i?45.f:54.f)):0,
+        mind,a.partner>=0||q.action==Wait,q.action==Sleep||s.focus);
     if(i){
         float path=std::hypot(p.x-oldX,walking?p.depth-oldDepth:p.y-oldY);
         if(walking)a.stride=std::fmod(a.stride+path*.16f,2*pi);
@@ -1134,10 +1345,40 @@ void WorldLife::paint(State& s,int i,float dt){
     const float beat1=pulse(u,.11f,.18f,.25f),beat2=pulse(u,.26f,.33f,.42f);
     const float beat3=pulse(u,.52f,.61f,.71f),beat4=pulse(u,.71f,.77f,.90f);
     const float push=beat1+beat2+beat3+beat4;
+    const bool sky=a.plan.sky!=Clear&&step==a.plan.act;
+    const float power=sky?std::min(1.f,s.weatherPower*1.42f):0;
+    a.weatherGain+=(power-a.weatherGain)*(1-std::exp(-dt*8));
+    if(!i&&!sky)a.weatherReach*=std::exp(-dt*13);
     if(p.toy>=0&&step!=PickUp&&step!=PutAway){
         tx=hx+d*23*w;ty-=5*w;
     }
-    switch(step){
+    if(sky){
+        const float k=w*a.weatherGain*soft*(r[1-i].step==Sleep?.61f:1.f);
+        const auto view=pane::score(s,a.plan.sky,i,a.partner>=0,a.plan.front,u,a.plan.motif);
+        b.yaw+=view.yaw*a.weatherGain;
+        b.pitch+=view.nod*k;
+        b.gazeX+=view.look*k;b.gazeY+=view.pupil*k;
+        b.eyeWide+=view.wide*k;
+        if(view.smile>0)eyes(k*view.smile);
+        if(view.close>0)eyes(k*view.close,1);
+        lean(view.lean*k);
+        b.stretch+=.092f*view.lift*k;
+        if(i){
+            b.tapLeft+=std::clamp(view.left,-1.f,1.f)*k;
+            b.tapRight+=std::clamp(view.right,-1.f,1.f)*k;
+            // The shell uses tuck as a proportional scale around the feet.
+            // Let most of the effort travel through the skirt, not the size.
+            b.tuck+=.12f*view.tuck*k;
+            b.stretch-=.041f*view.tuck*k;
+            b.rub+=.58f*(view.right-view.left)*k;
+            b.dab+=.28f*std::max({0.f,view.left,view.right})*k;
+            b.lag+=.44f*(view.lean-view.lift)*k;
+        }else{
+            b.orbPulse+=view.pulse*k;
+            a.weatherHand=view.hand;
+            a.weatherReach=ramp(u,0,.18f)*(1-ramp(u,.82f,1))*a.weatherGain;
+        }
+    }else switch(step){
     case CozySolo:case CozyPair:
         // The authored action is applied by the renderer after placement.
         // Keep breathing and let approach channels settle independently.
@@ -1220,6 +1461,7 @@ void WorldLife::paint(State& s,int i,float dt){
             ty-=w*(1.25f+1.4f*std::cos(2*swing-.64f));
             tx+=d*(3*brake-2*gather);
         }
+        if(p.toy<0&&a.walks.apply(b,a.stride,w)&&i)a.gait=a.walks.drive(a.gait,a.stride,w);
         break;
     }
     case Stride:{
@@ -1383,6 +1625,12 @@ void WorldLife::paint(State& s,int i,float dt){
             b.tapRight=.37f*dream+.56f*wake;
             b.tapLeft=.74f*wake;b.lag-=.16f*nestle;
         }
+        const auto& other=r[1-i];
+        const bool joined=other.step==Sleep&&q.site==Inside&&q.furniture==Bed;
+        const int bedSide=(p.x<s.furniture[Bed].gx()?1:-1)*(i?-1:1);
+        loftSleep.settle(b,i,a.age,a.length-a.age,joined?other.age:0,
+                         joined?other.length-other.age:0,bedSide,
+                         std::abs(p.x-q.x),w);
         break;
     }
     case BouncePouf:{
@@ -1589,6 +1837,8 @@ void WorldLife::paint(State& s,int i,float dt){
         b.gazeY+=weight*(std::clamp((p.y-23.f-ty)/28.f,-1.f,1.f)-b.gazeY);
         if(i)b.lag+=.14f*(beat1-beat2+beat3-beat4);
         else b.orbPulse+=.064f*push;
+    }else if(sky){
+        // Pane accents and blinks are already staged with the weather.
     }else if(step>=RainWatch&&step<=MoonBath){
         b.eyeWide+=.08f*beat1;
         b.eyeOpen*=1-.33f*beat4;
@@ -1604,7 +1854,7 @@ void WorldLife::paint(State& s,int i,float dt){
     const bool passing=visit&&(q.action==Travel||q.action==Stride);
     const float separation=visit?std::hypot(q.x-p.x,q.y-p.y):W;
     const float nearby=1-ramp(separation,52,214);
-    const float interest=step==Sleep?0:soft*nearby*(passing?1.f:walking?.44f:0);
+    const float interest=step==Sleep||sky?0:soft*nearby*(passing?1.f:walking?.44f:0);
     auto follow=[&](float old,float value,float speed){
         return mix(old,value,1-std::exp(-dt*speed));
     };
@@ -1628,7 +1878,24 @@ void WorldLife::paint(State& s,int i,float dt){
             b.tapRight+=.34f*freedom*std::max(0.f,a.approach);
         }else b.orbAngle+=.53f*freedom*a.approach;
     }
-    if(a.working&&a.partner<0&&!seated&&step!=PassTo&&step!=CozySolo){
+    if(!sky&&s.weather!=Clear&&(step==Idle||step==Lounge||step==CurlUp||step==Sleep)){
+        // A brief first notice is possible before a seat becomes free. No
+        // locomotion, open eyes or cup reach is imposed on a sleeping pet.
+        float noticed=pulse(float(s.time-weatherStart),i?.18f:.39f,i?.81f:1.27f,i?2.6f:3.2f);
+        auto cue=weatherCue(s,i?.08:.18);
+        const float impulse=std::min(1.f,s.weatherPower*1.7f)*noticed*soft;
+        if(step==Sleep){
+            if(i)b.tapRight+=.12f*impulse;else b.orbRadius-=.08f*impulse;
+        }else{
+            float bearing=std::clamp((228+57*cue.u*cue.strength-p.x)/90,-1.f,1.f);
+            b.gazeX+=impulse*(.82f*bearing-b.gazeX);
+            b.gazeY+=impulse*(.73f-.31f*cue.v-b.gazeY);
+            b.yaw+=.34f*impulse*bearing;b.pitch+=.16f*impulse;
+            b.eyeWide+=.15f*impulse;
+            if(i)b.tapLeft+=.27f*impulse;else b.orbPulse+=.091f*impulse;
+        }
+    }
+    if(a.working&&a.partner<0&&!seated&&!sky&&step!=PassTo&&step!=CozySolo){
         // A small preparatory bow and a softer release tie the changing
         // point of contact to the same body that just walked up to it.
         float prepare=pulse(a.age,.02f,.19f,.42f);
@@ -1663,6 +1930,7 @@ void WorldLife::paint(State& s,int i,float dt){
     b.lag=follow(lastPose.lag,b.lag,21);
     b.rub=follow(lastPose.rub,b.rub,26);
     b.dab=follow(lastPose.dab,b.dab,26);
+    b.tuck=follow(lastPose.tuck,b.tuck,19);
     b.tapLeft=follow(lastPose.tapLeft,b.tapLeft,30);
     b.tapRight=follow(lastPose.tapRight,b.tapRight,30);
     if(!walking)b.roll=follow(std::remainder(lastPose.roll,2*pi),b.roll,27);

@@ -25,7 +25,13 @@ void check(const Mesh& m,bool hasDoor=false){
     for(auto& v:m.vertices){
         auto o=v.p;
         assert(std::isfinite(o.x+o.y+o.z+v.n.x+v.n.y+v.n.z));
-        if((v.mat.rgb>>24)==7){
+        auto group=v.mat.rgb>>24;
+        if(group==8||group==9){
+            const float depth=(group==9?1.f:-1.f)*o.z;
+            assert(depth>214&&depth<=550);
+            continue;
+        }
+        if(group==7){
             assert(o.x>=-3&&o.x<=435&&o.y>=-3&&o.y<=435&&o.z>210&&o.z<224);
             assert(std::min({o.x,432-o.x,o.y,432-o.y})<25);
             continue;
@@ -109,12 +115,38 @@ void test(){
     s.time=2;s.hour=10;s.minute=9;
     setActors(false);
     save(L"scene00");save(L"native",432);
-    // The fixed upright view includes real transparent glass and an opaque wall.
-    for(int x:{205,210,265,269})for(int y:{140,179,210}){
-        int a=p.frame().alpha(x,y);
-        assert(a>120&&a<229);
-    }
+    // A moving body is allowed to occult an individual ray. Measure the
+    // remaining transmission over the actual projected aperture instead.
+    auto glazing=[&](bool round){
+        assert(s.weather==Clear);
+        const NestCamera camera(s);
+        std::vector<int> pixels;
+        for(int dx=-55;dx<=55;dx+=2)for(int dy=-55;dy<=55;dy+=2){
+            if(round&&dx*dx+dy*dy>55*55)continue;
+            auto q=camera.project((round?216:238)+dx,(round?151:166.5f)+dy,round?214:-214);
+            pixels.push_back(432*int(q.y)+int(q.x));
+        }
+        auto& clear=draw(432);
+        std::vector<unsigned> base;
+        int transmission=0;
+        for(int i:pixels){
+            int a=clear.alpha(i%432,i/432);
+            assert(a>120);
+            transmission+=a<(round?246:229);
+            base.push_back(clear.pixels[i]);
+        }
+        s.weather=Rain;s.weatherPower=1;
+        auto& overcast=draw(432);
+        int changes=0;
+        for(size_t i=0;i<pixels.size();++i)changes+=base[i]!=overcast.pixels[pixels[i]];
+        s.weather=Clear;s.weatherPower=0;
+        printf("%s pane transmission=%d/%zu weather delta=%d\n",round?"round":"arch",transmission,pixels.size(),changes);
+        assert(transmission>int(pixels.size()*.42f));
+        assert(changes>int(pixels.size()*.5f));
+    };
     assert(p.frame().alpha(260,300)>248);
+    assert(p.frame().alpha(238,189)>248);
+    glazing(false);
     puts("PASS physical wall aperture and warm translucent glazing");
     room.model(props,s,false);
     const auto flatVertices=props.vertices;
@@ -189,12 +221,16 @@ void test(){
             auto leaf=EdgeDoor::make(left,boundary,410,size,zy,432);
             props.clear();cube::edgeDoor(props,s,leaf,boundary,1,1);
             check(props,true); // bevel spans both sides of the pivot
-            float top=410,bottom=0,extent=0;
+            float top=410,bottom=0,extent=0,base=0,crown=410;
             for(auto& v:props.vertices){
                 top=std::min(top,v.p.y);bottom=std::max(bottom,v.p.y);
                 extent=std::max(extent,(v.p.x-boundary)*leaf.out);
+                const float mid=410-leaf.rise*.5f;
+                const float rest=mid+(v.p.y-mid)/EdgeDoor::lens((v.p.z+leaf.span+5)/leaf.span);
+                base=std::max(base,rest);crown=std::min(crown,rest);
             }
-            assert(std::abs(bottom-410)<.01f&&std::abs(bottom-top-1.4f*size)<.02f);
+            assert(std::abs(base-410)<.01f&&std::abs(base-crown-leaf.rise)<.02f);
+            assert(bottom-top>=1.35f*size-.02f&&bottom-top<1.5f*size);
             assert(extent>1.15f*size&&extent<1.5f*size);
         }
     }
@@ -214,6 +250,7 @@ void test(){
     const auto& through=draw(432);
     assert(through.alpha(190,72)>240&&through.alpha(245,246)>240);
     assert(through.alpha(198,186)>140&&through.alpha(198,186)<246);
+    glazing(true);
     s.phase=Midnight;save(L"moonroom",540);s.phase=Day;
     puts("PASS front wall, round glazing, mobile and return to level view");
     s.pitch=26*radian;

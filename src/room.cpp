@@ -1,6 +1,8 @@
 #include "room_space.h"
 #include "room.h"
+#include "room_weather.h"
 #include "nest_workshop.h"
+#include "nest_keepsakes.h"
 #include "nest_cube.h"
 #include "world_life.h"
 #include "sculpt.h"
@@ -403,6 +405,14 @@ void furnishing(Solid& m,int kind,const Palette& p,float use,const State& s){
     case Bed:{
         timber(m,{0,-3,-1},{74,6,43},5,maple);
         timber(m,{0,-28,-31},{72,21,5},4,honey);
+        // On the return view the headboard carries the same moon and
+        // stars as the front hem. Keep these behind both pillow seams.
+        cube::block(m,{0,-28,-36.2f},{65,15,1.84f},1.7f,blend(p.quilt,p.accent,.34f));
+        for(int j=-2;j<=2;++j){
+            if(j)star(m,{23.f*j,-28,-38},j%2?4.8f:6.8f,.3f*j,{j%2?gold:p.ivory});
+        }
+        m.ellipsoid({0,-28,-38},{10.1f,10,2.6f},{gold},{},18,9);
+        m.ellipsoid({-3.5f,-31,-39.5f},{8,8,2},{blend(p.quilt,p.accent,.34f)},{},18,9);
         for(int i:{-1,1}){
             timber(m,{70.f*i,-17,0},{5,14,39},4,honey);
             m.ellipsoid({70.f*i,-32,35},{5.6f,5.6f,5.6f},{maple});
@@ -474,6 +484,25 @@ void furnishing(Solid& m,int kind,const Palette& p,float use,const State& s){
         // Shelves are measured upwards from the real floor. Slots at
         // 132 and 66 align with the two interactive rows in toyHome().
         timber(m,{0,-159,-21},{39,159,5},4,bark);
+        // Recessed damask in the toy compartments. Fade under each
+        // shelf and in both corners. The six retrieval paths stay free.
+        for(int slot=0;slot<2;++slot){
+            float ledge=slot?-132.f:-231.f,span=slot?66.f:99.f;
+            for(int row=0;row<=12;++row)for(int col=0;col<=10;++col){
+                float v=row/12.f,u=col/10.f;
+                float dark=.47f*step(v,.22f,0)+.26f*step(std::abs(2*u-1),.69f,1);
+                RGB24 cloth=blend(p.quilt,p.sofa,.51f+.1f*std::cos(u*tau*3));
+                auto k=m.add({68*u-34,ledge+span*v,-15.75f},{0,0,1},{blend(cloth,p.edge,dark),1,Plush});
+                if(col&&row)m.quad(k-12,k-11,k,k-1);
+            }
+        }
+        for(float y:{-178.f,-112.f}){
+            for(int d:{-1,1}){
+                float x=d*20.f;
+                keepsakes::sprig(m,{x,y+9,-15},.61f,d*.71f,blend(p.rug,p.quilt,.45f),p.rug);
+            }
+            m.ellipsoid({0,y,-15},{2.6f,2.6f,1.52f},{gold},{},10,6);
+        }
         for(int i:{-1,1})timber(m,{i*37.f,-159,0},{4,159,21},3.5f,honey);
         for(float y:{-314.f,-231.f,-132.f,-66.f,-8.f})timber(m,{0,y,0},{41,4,21},3.5f,maple);
         tallyBooks(m,{-26,-12,8},5,1.21f,p);
@@ -519,10 +548,12 @@ void furnishing(Solid& m,int kind,const Palette& p,float use,const State& s){
 
 
 RGB24 roomLight(const State& s,const Palette& p,float x,float y){
-    float amber=bell((x-91)/65)*bell((y-243)/72);
+    float amber=bell((x-103)/64)*bell((y-206)/63)+.72f*bell((x-63)/52)*bell((y-77)/58);
     float shadeEdge=step(x,91,28)+step(x,336,408)+step(y,88,34);
     float skylight=bell((x-229)/141)*bell((y-128)/98);
-    auto c=shade(s.phase,p.wall);
+    auto w=finish::palette(s);
+    auto c=shade(s.phase,blend(w.cream,w.painted,.2f+.14f*step(y,26,270)));
+    c=blend(c,p.wall,.17f);
     if(s.phase==Midnight)c=blend(c,0x5a4562,.53f);
     c=blend(c,0x774134,.16f*shadeEdge+.33f*bell((y-184)/38)*bell((x-86)/82));
     c=blend(c,s.phase==Midnight?0xafa4d1:0xffefc5,.52f*skylight);
@@ -671,17 +702,21 @@ void readingCorner(Solid& m,const Palette& p){
     m.tube(edge,1.1f,{p.quilt,1,Plush},7);
     hoop(m,{0,0,-5},14,14,2.2f,{p.leaf});
     move(m,first,{67,365,-122},{.015f,.29f,.12f},.86f);
+    cushion(m,{112,359,-131},{16,17,9},p.accent,.26f,.56f);
+    star(m,{111,359,-122},7,.31f,{p.ivory,1,Plush});
 
-    // Narrow window chest, under the sill and outside the circulation area.
-    // Open underneath so the carpet remains visible from behind.
-    timber(m,{242,365,-190},{73,7,20},5,honey);
-    for(float x:{175.f,309.f})timber(m,{x,391,-190},{6,21,18},4,honey);
+    // A low tea chest. The two moving drawers project into the clear
+    // strip behind the walkable floor, between the rigid side cheeks.
+    timber(m,{242,377,-206},{68,17,4},3,bark);
+    for(float x:{175.f,309.f})timber(m,{x,386,-188},{6,26,19},4,honey);
     timber(m,{242,357,-188},{76,4.5f,23},4,maple);
-    for(float x:{210.f,274.f}){
-        timber(m,{x,365,-210},{29,6,2},1.8f,maple);
-        m.ellipsoid({x,366,-213},{3,2,2},{brass});
-        timber(m,{x,365,-169},{30,6,3},2.9f,blend(p.sand,honey,.67f));
-        m.ellipsoid({x,365,-164.5f},{3,2.5f,2.5f},{brass,1,Satin});
+    timber(m,{242,389,-188},{66,4,20},3.8f,maple);
+    timber(m,{242,373,-188},{2.4f,13,20},2,honey);
+    // The loft's two drawers have faded at different rates.
+    for(int side:{-1,1}){
+        float x=92+side*30.f;
+        timber(m,{x,288,-96},{29,9.8f,4},3.8f,side<0?p.sand:maple);
+        m.ellipsoid({x,288,-91},{4.1f,3.4f,3.4f},{brass,1,Satin},{},12,8);
     }
     // Linen-bound book. Page motion is submitted separately.
     for(float side:{-1.f,1.f}){
@@ -694,39 +729,31 @@ void readingCorner(Solid& m,const Palette& p){
     hoop(m,{286,333,-186},10,10,1.3f,{p.leaf},{pi*.5f,0,0});
     hoop(m,{297,341,-186},5,5,1.8f,{p.deep});
     m.ellipsoid({286,333,-186},{9,.45f,9},{0x834c3b},{},20,6);
+    // The second cup is a squat one, placed with its handle turned in.
+    m.ellipsoid({262,351,-179},{11,1.8f,10},{p.ivory},{},16,8);
+    vase(m,{262,349,-179},7.5f,5.4f,11,{p.accent});
+    hoop(m,{262,338,-179},7.3f,7.3f,1.25f,{p.ivory},{pi*.5f,0,0});
+    hoop(m,{254,343,-179},3.5f,3.7f,1.46f,{p.accent});
+    m.ellipsoid({262,338,-179},{6.7f,.4f,6.7f},{0x915335},{},16,6);
 
 
 }
 void relief(Solid& m,const Palette& p,const State& s){
-    struct Motif{float x,y;int type;float roll;};
-    constexpr Motif pattern[]={
-        {73,79,0,-.11f},{127,102,1,.13f},{359,60,0,.12f},{109,201,1,-.1f},{197,315,0,.1f},{272,307,1,-.07f}
-    };
-    for(auto& piece:pattern){
-        bool zy=s.prefs.wallpaper==1||(s.prefs.wallpaper==2&&piece.type==1);
-        RGB24 dye=blend(p.wall,zy?0xe28f99u:0x906486u,zy?.54f:.43f);
-        if(s.phase==Midnight)dye=blend(dye,0x615681,.21f);
-        RGB24 eyes=zy?blend(dye,0x663556,.69f):p.ivory;
-        size_t start=m.vertices.size();
-        skin(m,zy?54:28,11,{dye},[&](float a,float t){
-            float u=step(t,.38f,1);
-            float r=std::sin(pi*std::min(t/.4f,1.f)*.5f)*std::sqrt(std::max(0.f,1-u*u));
-            float x=r*std::cos(a),y=r*std::sin(a);
-            float h=t<.4f?-3+4*t:-1.4f+3.3f*u;
-            if(!zy)return V{9*x*(1+.115f*y),10.4f*y,h};
-            float skirt=std::pow(std::max(0.f,y),.5f)*(7-1.25f*std::cos(4*pi*x));
-            return V{11.9f*x*(1+.095f*y),y>0?skirt:9.1f*y,h};
-        });
-        for(float d:{-1.f,1.f})m.ellipsoid({3*d,zy?-.6f:-1,1.87f},{1.13f,2.03f,.48f},{eyes},{},12,7);
-        if(!zy)petal(m,{.4f,-9,-1},{6.2f,-13,1.1f},2.1f,-.4f,blend(p.wall,p.deep,.54f));
-
-        move(m,start,{piece.x,piece.y,-211},{0,0,piece.roll},.71f);
+    keepsakes::portrait(m,{104,76,-212},s.prefs.wallpaper,1.06f,.038f);
+    keepsakes::line(m);
+    for(int j:{0,1,6,7}){
+        float x=29+53.f*j;
+        auto c=blend(p.wall,p.leaf,.55f);
+        keepsakes::sprig(m,{x,116.f-11*(j%2),-212},.56f,j%2?-.32f:.4f,c,p.trim);
     }
+    timber(m,{216,290,-210},{202,3.8f,3},3,honey);
+    timber(m,{216,286,-210},{202,1.6f,3.4f},1.5f,p.trim);
 }
 
 void objectLayer(Solid& room,const State& s){
     auto& p=themes[std::clamp(s.prefs.theme,0,2)];
     chamber(room,s,p);
+    finish::wainscot(room,s,{14,292,-212},{1,0,0},{0,0,1},404,12);
     size_t first=room.vertices.size();
     relief(room,p,s);curtains(room);vines(room,p);
     size_t rear=room.vertices.size();
@@ -742,20 +769,27 @@ void objectLayer(Solid& room,const State& s){
     timber(room,{60,180,-52},{27,5,13},4,maple);
     timber(room,{91,272,-123},{67,5,51},4,maple);
     timber(room,{91,287,-136},{64,12,36},4,honey);
-    tallyBooks(room,{60,267,-88},4,1.01f,p);
+    tallyBooks(room,{48,267,-94},5,.96f,p);
     readingCorner(room,p);
-    timber(room,{126,264,-96},{12,3,10},2.8f,honey);
+    keepsakes::radio(room);
+    // An amber reading pendant tucked well inside the loft rail.
+    room.rod({106,184,-126},{106,203,-126},1.65f,{brass},8);
+    vase(room,{106,211,-126},6,18,11,{p.accent});
+    hoop(room,{106,211,-126},17.7f,17.7f,1.92f,{p.trim},{pi*.5f,0,0});
     size_t ties=room.vertices.size();
     vaseLeaves(room,{278,270,-180},p,.51f);
     for(float x:{128.f,344.f})room.rod({x,46,-213},{x,46,-177},3,{brass});
     for(float x:{37.f,190.f,242.f,395.f})room.rod({x,23,-213},{x,23,-160},2,{p.deep});
-    room.rod({101,17,-213},{101,17,-160},3,{brass});
+    room.rod({59,17,-213},{59,17,-160},3,{brass});
     for(size_t k=first;k<room.vertices.size();++k){
         auto& v=room.vertices[k];
         if(v.mat.finish!=Glow)v.mat.rgb=shade(s.phase,v.mat.rgb);
     }
     for(size_t j=0;j<rear;++j)room.vertices[j].mat.rgb|=1u<<24;
     cube::section(room,ties,1);
+    keepsakes::sides(room,s);
+    keepsakes::pantry(room,s);
+    keepsakes::breakfast(room,s);
 }
 
 void sculptFurniture(Solid& room,const Palette& p,const State& s,int i){
@@ -791,47 +825,6 @@ void contents(Solid& room,Solid& model,const State& s,int storage,std::vector<Lo
 }
 
 
-float wrap(float t){return t-std::floor(t);}
-void weather(Solid& m,const State& s){
-    float t=float(std::fmod(s.time,900.)),a=std::clamp(s.weatherPower,0.f,1.f);
-    if(s.weather==Clear||a<.02f)return;
-    if(s.weather==Rainbow){
-        constexpr RGB24 band[]={0xee6d70,0xffb375,0xffdb8c,0x8fc492,0x669cc4,0xa593cf};
-        for(int j=0;j<6;++j){
-            std::vector<V> arc;
-            for(int i=0;i<=28;++i){
-                float u=pi*i/28;
-                arc.push_back({140+(44-j*3)*std::cos(u),83-(44-j*3)*std::sin(u),5});
-            }
-            m.tube(arc,1.65f,{band[j],a},8);
-        }
-    }
-    for(int i=0;i<36;++i){
-        float u=wrap(i*.618034f+.005f+.057f*std::sin(t*.73f+3.2f*i));
-        float v=wrap(1.81f*std::sin(i*2.93f)+t*(s.weather==Rain?.74f:.09f+.027f*u));
-        float x=140+249*(u-.5f),y=58+(v-.5f)*98;
-        float radial=std::hypot(std::max(0.f,.6f*std::abs(x-140)-24),std::abs(y-58));
-        float amount=a*step(v,0,.07f)*step(v,1,.92f)*step(radial,56,49);
-        if(amount<.02f)continue;
-        V q={x,y,0};
-        switch(s.weather){
-        case Rain:m.ellipsoid(q,{.8f,4.3f,1},{0xc5e1f5,amount,sculpt::Snow},{0,0,.24f},10,6);break;
-        case Snow:m.ellipsoid(q,{2,2,2},{0xffffff,amount,sculpt::Snow},{},10,7);break;
-        case Fireflies:m.ellipsoid(q,{2,2,2},{0xffec80,amount,Glow},{},10,6);break;
-        case Moonlight:m.ellipsoid(q,{1.2f,2,1.2f},{0xfff3c5,amount,Glow},{0,0,.6f},8,5);break;
-        case Wind:case Leaves:
-            if(i%3==0)m.ellipsoid(q,{5,2.2f,1},{s.weather==Wind?0x67a389u:0xe38043u,amount},{0,t+i,t*2+i},10,6);
-            break;
-        default:break;
-        }
-    }
-    if(s.weather==Shooting){
-        float u=wrap(t*.35f);
-        V q={178-84*u,20+58*u,6};
-        m.ellipsoid(q,{4,4,4},{0xfff4cb,a,Glow});
-        m.rod(q,q+V{13,-10,0},1.48f,{0xffefb2,a,Glow});
-    }
-}
 // The supports are stationary. Each suspended part has its own inertia,
 // with a slower return on fabric than on the rigid brass crossbar.
 struct MotionResponse {
@@ -932,13 +925,6 @@ void mobile(Solid& m,const Palette& p,float t,float angle){
 void ambient(Solid& m,const State& s,const MotionResponse& r,const Room::Feedback& motion){
     float tap=motion.impulse();
     auto& p=themes[std::clamp(s.prefs.theme,0,2)];
-    auto sky=m.vertices.size();
-    weather(m,s);
-    for(size_t j=sky;j<m.vertices.size();++j){
-        auto& v=m.vertices[j].p;
-        v={162+v.x*152/280,63+v.y*207/116,v.z-210};
-    }
-    cube::section(m,sky,1);
     float t=float(std::fmod(s.time,3600.));
     float breeze=s.weather==Wind?s.weatherPower:0;
 
@@ -957,15 +943,13 @@ void ambient(Solid& m,const State& s,const MotionResponse& r,const Room::Feedbac
     }
     mobile(m,p,t,r.mobile.pos+tip+.36f*motion.drag+.37f*tap*motion.influence(229,55,-170,88));
     auto backEnd=m.vertices.size();
-    RGB24 warmBulb=blend(0xffce7d,0xfff7bb,.24f+.48f*pulse);
-    m.ellipsoid({126,249,-96},{15,15,15},{warmBulb,1,Glow},{},24,14);
     auto pendant=m.vertices.size();
     float angle=(.108f*std::sin(1.58f*t)+.031f*std::sin(2.2f*t))*strength+
-                .11f*r.lantern.pos-.19f*motion.drag+.39f*tap*motion.influence(101,72,-160,47);
+                .11f*r.lantern.pos-.19f*motion.drag+.39f*tap*motion.influence(59,72,-160,34);
     V hinge={0,-55,0},fruit=hinge+rotateZ({0,55,0},angle);
     m.rod(hinge,fruit,1.25f,{brass});
     star(m,fruit,16,.11f+angle,{night?blend(0xffbf67,0xffe7a2,pulse):gold,1,Glow});
-    move(m,pendant,{101,72,-160},{});
+    move(m,pendant,{59,72,-160},{});
     auto plant=m.vertices.size();
     float reaction=activity(s,Plant)*.65f+r.leaf.pos*1.25f+1.52f*motion.drag;
     V base={0,-23,-1};
@@ -1019,6 +1003,9 @@ struct Room::Cache {
     std::array<MeshCache,FurnCount> models;
     MeshCache quilt,cloth;
     MotionResponse response;
+    keepsakes::Knobs knobs;
+    size_t firstRigid=0,endRigid=0;
+    size_t firstSky=0,endSky=0;
 };
 void Room::shell(Solid& out,const State& s){
     out.clear();objectLayer(out,s);
@@ -1112,6 +1099,15 @@ void Room::model(Solid& out,const State& s,bool foreground){
     }
     auto first=out.vertices.size();
     appendSolid(out,cloth.shape);
+    // The gathered edge of each drape catches a little of the sky. A gust
+    // lifts light from the moving folds, a passing star grazes one at a time.
+    const auto cue=weatherCue(s);
+    const auto sky=glazing::light(s);
+    const bool glint=s.weather==Shooting||s.weather==Fireflies;
+    const RGB24 reflection=glint?0xffe6a8:s.weather==Moonlight?0xccd3fc:
+                           s.weather==Rainbow?0xffeca4:blend(sky.zenith,sky.horizon,.34f);
+    const float overcast=s.weather==Rain?.32f:s.weather==world::Snow?.25f:.16f;
+    const float wash=s.weather==Clear?0:overcast*std::clamp(s.weatherPower,0.f,1.f);
     for(size_t j=first;j<out.vertices.size();++j){
         auto& v=out.vertices[j];
         float u=std::max(0.f,(v.p.y-117.f)/165);
@@ -1119,9 +1115,21 @@ void Room::model(Solid& out,const State& s,bool foreground){
         float z=std::abs(x)*.65f;
         v.p.x+=x*u*u;v.p.z+=z*u*u;
         v.n.y-=(v.n.x*x+v.n.z*z)*(2*u/165);
+        if(wash>0){
+            float ray=step(std::abs(v.p.x-238),114,58);
+            float f=std::max(.16f,1-std::abs(v.p.y-166.5f-cue.v*92)/134.f);
+            float light=glint?.21f+1.37f*cue.strength*f*(1+(v.p.x>238?cue.u:-cue.u)):.68f+.32f*f;
+            v.mat.rgb=blend(v.mat.rgb,reflection,wash*ray*light);
+        }
     }
     cube::section(out,first,1);
+    data->firstSky=out.vertices.size();
+    glazing::render(out,s);
+    data->endSky=out.vertices.size();
     ambient(out,s,r,feedback);
+    data->firstRigid=out.vertices.size();
+    keepsakes::domestic(out,s,feedback,data->knobs);
+    data->endRigid=out.vertices.size();
     const size_t additions=out.vertices.size();
     workshop::display(out,s,feedback);
     for(auto i=additions;i<out.vertices.size();++i){
@@ -1146,6 +1154,8 @@ bool Room::tap(const State& s,float px,float py,const Solid& fixed,const Solid& 
         421-425*step(side+head,.008f,.17f),-100,-100,421-425*step(-facing+head,-.18f,.04f)};
     for(const auto mesh:{&fixed,&live,&front}){
         for(size_t j=0;j+2<mesh->indices.size();j+=3){
+            // A tap hits the physical pane or a mullion, not a distant cloud.
+            if(mesh==&live&&mesh->indices[j]>=data->firstSky&&mesh->indices[j]<data->endSky)continue;
             const auto& v=mesh->vertices[mesh->indices[j]];
             auto group=v.mat.rgb>>24;
             if(v.mat.alpha<.15f||(group==4&&facing<.987f))continue;
@@ -1165,6 +1175,7 @@ bool Room::tap(const State& s,float px,float py,const Solid& fixed,const Solid& 
         }
     }
     if(best<=-540)return false;
+    data->knobs.tap(hit);
     feedback.x=hit.x;feedback.y=hit.y;feedback.z=hit.z;
     feedback.c=c.c;feedback.d=c.d;feedback.cy=c.cy;feedback.sy=c.sy;
     feedback.age=0;++feedback.clicks;
@@ -1176,7 +1187,9 @@ void Room::respond(Solid& live,Solid& front)const{
     const float impulse=tap.impulse();
     // Dimple the surface towards the object. A warm reflected highlight
     // expands from the point of contact and disappears with the rebound.
-    for(auto m:{&live,&front})for(auto& v:m->vertices){
+    for(auto m:{&live,&front})for(size_t i=0;i<m->vertices.size();++i){
+        if(m==&live&&((i>=data->firstSky&&i<data->endSky)||(i>=data->firstRigid&&i<data->endRigid)))continue;
+        auto& v=m->vertices[i];
         float w=tap.influence(v.p.x,v.p.y,v.p.z,34);
         if(w<=0)continue;
         float weight=w*w*impulse;

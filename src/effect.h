@@ -5,6 +5,7 @@
 
 namespace prune {
 namespace life { struct Possession; }
+namespace sketch { struct Director; }
 // One reusable, non-interactive layer. Never creates a window in idle mode.
 class Effect {
     HWND win_=nullptr;
@@ -24,6 +25,7 @@ public:
     void present(HWND owner,int x,int floor,int height,bool top,bool verify,
                  int id,float seconds,int side,Blocker prune,Blocker zy,bool wipe,bool orb);
     void life(HWND owner,bool top,bool verify,Blocker p,Blocker z,const life::Possession& prop,float phase);
+    void play(HWND owner,bool top,bool verify,Blocker p,Blocker z,const sketch::Director& show);
     bool visible()const{return last_>=0;}
     bool behind(HWND front)const;
     void slide(int dx,int dy){

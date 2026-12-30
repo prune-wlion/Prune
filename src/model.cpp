@@ -1,4 +1,5 @@
 #include "model.h"
+#include "lid_rig.h"
 #include "motion.h"
 #include <cmath>
 #include <algorithm>
@@ -100,7 +101,8 @@ Mesh makeEyes() {
     return m;
 }
 
-void shapeEyes(Mesh &eyes,const Pose &p) {
+void shapeEyes(Mesh &eyes,const Pose &p) {shapeEyes(eyes,p,{});}
+void shapeEyes(Mesh &eyes,const Pose &p,const FaceRig& rig) {
     static const Mesh discs=makeEyes();
     for (int e=0;e<2;e++) {
         int count=1+rings*spokes;
@@ -114,6 +116,7 @@ void shapeEyes(Mesh &eyes,const Pose &p) {
             // central span thick enough to read on a small high-DPI desktop.
             float curvature=.013f*(1-p.eyeOpen)+.073f*p.curl;
             float y=cy+b*v*(1-.19f*u*u*std::abs(p.curl))+curvature*(u*u-.30f);
+            if(rig.weight>0)rig.deform(false,e,u,v,p,x,y);
             float z=std::sqrt(profile(y)-x*x);
             auto a=point(x,y,z,1);
             // Very low, smoothly domed caps. At the rim they follow the body.

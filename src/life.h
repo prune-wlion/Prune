@@ -1,6 +1,7 @@
 #pragma once
 #include "performance.h"
 #include "signals.h"
+#include "desktop_flair.h"
 #include <array>
 #include <deque>
 #include <string>
@@ -55,12 +56,23 @@ struct Mind {
     unsigned random=1;
     float recall(const Text& event,double now)const;
     float draw();
+    float napSeconds(int hour,float roll,bool together,bool home)const;
+    // Local readiness, evaluated when a pet considers moving. No new timer,
+    // probability stream, user preference or persisted energy currency.
+    float initiative(float bustle)const{
+        return std::clamp(.39f*needs[Energy]+.15f*needs[Mood]+.20f*needs[Curiosity]+
+            .17f*needs[Play]+.17f*traits[Activity]+.10f*traits[Interest]-
+            .24f*needs[Quiet]-.26f*bustle-.13f*std::min(flinch,1.f),0.f,1.f);
+    }
+    float walkingTempo(float bustle)const{
+        return .72f+.39f*initiative(bustle);
+    }
 };
 struct Context {
     Character& p;Character& z; Friendship& f;
     bool both=true,green=true,enabled=true,focus=false,busy=false;
     int hour=12;
-    unsigned reserved=0; // motion belongs to the portal, a home resident or a game
+    unsigned reserved=0; // per actor: portal, resident, held pointer or gesture
     Character& operator[](int i)const{return i?z:p;}
     bool pair()const{return !reserved&&both&&!p.pos.projected()&&!z.pos.projected()&&p.pos.sameScreen(z.pos);}
     int side(int i)const{return Friendship::side(p,z)*(i?-1:1);}
@@ -112,9 +124,11 @@ struct Life {
     int seq=0,next=1,climb=0;
     bool wasFocus=false,wasVisible=true,wasEnabled=false,forceLose=false;
     float activity=0,socialDelay=0,propDelay=0,climbDelay=0;
+    flair::Book pauses; // transient, runs only in existing free intervals
     explicit Life(unsigned s=1);
     void tick(float dt,Context w);
     void interrupt(Context w,const char* why);
+    void interruptActors(Context w,unsigned actors,const char* why);
     bool request(Context w,int lead,int goal,bool forced=false);
     void event(const Text& kind,int actor);
     void pulse();

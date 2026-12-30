@@ -818,8 +818,11 @@ void apply(int id,bool zy,float u,int toward,float strength,Pose& pose,OrbPoint&
     // beats stay in real time for handoffs and for the shared ball.
     const float t=100*u;
     float at=t;
-    if(t<40)at+=(zy?2.35f:-1.6f)*std::sin(t*.07853981634f);
-    if(t>75)at+=(zy?-1.12f:.64f)*std::sin((t-75)*.12566370614f);
+    // Match both time and velocity at the two shared contact boundaries.
+    // A single sine used to snap the tempo as a gesture met its partner.
+    auto accent=[](float x){const float v=std::sin(x);return v*v;};
+    if(t<40)at+=(zy?2.35f:-1.6f)*accent(t*.07853981634f);
+    if(t>75)at+=(zy?-1.12f:.64f)*accent((t-75)*.12566370614f);
     auto sample=[&](float time){
         Score q{zy,time};
         if(id<Invite)routine(id,q);
@@ -842,6 +845,14 @@ void apply(int id,bool zy,float u,int toward,float strength,Pose& pose,OrbPoint&
     p.gazeX+=.40f*(ahead.gazeX-p.gazeX);
     p.gazeY+=.40f*(ahead.gazeY-p.gazeY);
     if(zy){
+        // Carry a little of the lobe's prior compression into release.
+        // Do not displace a contact pose or a held object.
+        if(id<OrbShow){
+            const float release=.20f*std::clamp((t-62)/16.f,0.f,1.f);
+            p.tapLeft+=release*(trailing.tapLeft-p.tapLeft);
+            p.tapRight+=release*(trailing.tapRight-p.tapRight);
+            p.bend+=release*(trailing.bend-p.bend);
+        }
         p.lag=.67f*trailing.lag+.17f*p.lag+2.9f*(trailing.stretch-p.stretch)
               +.14f*p.tapLeft+.10f*p.tapRight-.14f*p.rub;
         p.bend=std::clamp(p.bend,-.061f,.061f);
@@ -852,6 +863,11 @@ void apply(int id,bool zy,float u,int toward,float strength,Pose& pose,OrbPoint&
         p.tapRight=std::clamp(p.tapRight,-1.f,1.f);
         p.lag=std::clamp(p.lag,-.78f,.78f);
     } else {
+        if(id<OrbShow){
+            const float settle=ease((t-66)/12);
+            p.orbAngle+=.18f*settle*(trailing.orbAngle-p.orbAngle);
+            p.orbPulse+=.29f*settle*(trailing.stretch-p.stretch);
+        }
         // A grazing view foreshortens the far eyelid to a single pixel.
         // Turn partway back as a smile forms so both arcs remain legible.
         p.yaw=std::clamp(p.yaw,-.71f,.71f)*(1-.24f*std::abs(p.curl));

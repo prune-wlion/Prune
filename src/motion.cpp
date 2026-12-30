@@ -103,7 +103,7 @@ void Motion::begin(Action a, float x, float y) {
         if (std::abs(x) > .1f) direction_ = x > 0 ? 1.f : -1.f;
     }
     if (a == Action::Drag) dragX_ = dragY_ = 0;
-    if (a == Action::Sleep) napLength_ = random(25.f, 37.f);
+    if (a == Action::Sleep) { napRoll_=random(0.f,1.f); napLength_=0; }
     if (a == Action::Idle) {
         blinkIn_ = random(2.2f, 5.9f);
         tiltIn_ = random(5, 11);

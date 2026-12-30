@@ -453,13 +453,16 @@ void Placement::crawl(double dt) {
     }
 }
 
-void Placement::rollTo(int targetX) {
+void Placement::rollTo(int targetX) { rollTo(targetX,1.f); }
+
+void Placement::rollTo(int targetX,float tempo) {
     if(external_||crawler_||!grounded()||moving())return;
     const int end=std::clamp(targetX,minX(),maxX());
     if(end==x())return;
     // A short roll never needs to reach cruising speed. Longer journeys
     // have a single cruise interval, regardless of the number of turns.
-    const double cruise=std::abs(end-x_)/(3.2*height_);
+    if(!std::isfinite(tempo))return;
+    const double cruise=std::abs(end-x_)/(3.2*height_*std::clamp(tempo,.65f,1.15f));
     const double ramp=std::clamp(std::sqrt(.24*cruise),.095,.24);
     roll_={x_,double(end),ramp,ramp+std::max(ramp,cruise),0};
     vx_=vy_=impact_=0;

@@ -3,6 +3,8 @@
 #include "world_memory.h"
 #include "world_life.h"
 #include "room.h"
+#include "expression_score.h"
+#include "home_attention.h"
 #include "renderer.h"
 #include "vine_fall.h"
 #include "nest_handle.h"
@@ -16,6 +18,8 @@ struct Engine{
     Room room;
     Transit transit;
     WorldLife life;
+    faces::Actor feelings[2];
+    HomeAttention notice;
     Renderer* main=nullptr;
     Renderer stage,porchStage,plantStage;
     vine::Scatter petals;

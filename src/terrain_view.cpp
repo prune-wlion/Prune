@@ -29,6 +29,7 @@ void paint(HDC dc,const Display& d,const Snapshot& s,const Graph& graph,const st
     };
     draw(RGB(153,173,218),0,[&]{
         for(const auto& w:s.windows){
+            if(w.interior!=Interior::None)continue;
             auto r=w.rect;
             Rectangle(dc,r.left,r.top,r.right,r.bottom);
         }
@@ -37,7 +38,7 @@ void paint(HDC dc,const Display& d,const Snapshot& s,const Graph& graph,const st
         for(const auto& cut:graph.occluded)line(cut.a,cut.b);
     });
     for(const auto& seg:graph.surfaces){
-        draw(horizontal(seg.kind)?mint:vertical(seg.kind)?RGB(114,202,250):RGB(255,207,109),2,[&]{
+        draw(seg.host?orchid:horizontal(seg.kind)?mint:vertical(seg.kind)?RGB(114,202,250):RGB(255,207,109),2,[&]{
             line(seg.a,seg.b);node(seg.a,3*unit);node(seg.b,3*unit);
         });
     }
@@ -77,9 +78,10 @@ void paint(HDC dc,const Display& d,const Snapshot& s,const Graph& graph,const st
     auto old=SelectObject(dc,font);
     SetBkColor(dc,RGB(35,29,52));
     SetBkMode(dc,OPAQUE);
+    const auto windows=std::count_if(s.windows.begin(),s.windows.end(),[](auto& w){return !w.host;});
     for(int i=0;i<3;++i){
-        std::string msg=i==0?"  PRUNE   /   "+std::to_string(s.windows.size())+" 窗口   ·   "+std::to_string(graph.surfaces.size())+
-          " 边   ·   "+std::to_string(d.dpi)+" DPI    绿 平台   蓝 墙面   黄 悬挂   红 遮挡  ":
+        std::string msg=i==0?"  PRUNE   /   "+std::to_string(windows)+" 窗口   ·   "+std::to_string(graph.surfaces.size())+
+          " 边   ·   "+std::to_string(d.dpi)+" DPI    绿 平台   蓝 墙面   黄 悬挂   紫 内部   红 遮挡  ":
           (i==1?"  Prune   ":"  zy   ")+marks[i-1].reason+"  ";
         wchar_t buf[384]{};
         MultiByteToWideChar(CP_UTF8,0,msg.c_str(),-1,buf,384);
