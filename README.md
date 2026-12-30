@@ -1,5 +1,5 @@
-# Prune 2.1 · Living Desktop 活桌面
+# Prune
 
-[中文使用说明](docs/Prune-2.1-使用说明.md) · [从 2.0 到 2.1](docs/CHANGELOG-2.1.md)
+小李子 Prune 和豆豆章鱼 zy 住在你的桌面上。
 
-解压 Windows x64 发布包，双击 Prune.exe 启动。更新前请先退出旧版。
+[下载 Windows x64 版](https://github.com/prune-wlion/Prune/releases/latest) · [仅限非商业使用](LICENSE)
