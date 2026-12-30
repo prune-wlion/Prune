@@ -28,6 +28,7 @@ struct Config {
     terrain::Options terrain;
     void load(bool verify);
     void loadFile(const std::wstring& filename,bool verify);
+    bool missingFile() const;
     bool save() const;
 private:
     std::wstring path;

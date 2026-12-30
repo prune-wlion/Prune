@@ -1,4 +1,5 @@
 #include "config.h"
+#include "startup.h"
 #include "motion.h"
 #include "gait_styles.h"
 #include "expression_score.h"
@@ -2243,7 +2244,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
         Pet app;
         app.verify=verify;
         app.verifyAutoplay=live;
-        try { app.open(instance); app.run(); }
+        try {
+            app.open(instance);
+            if(argc==1 && !verify && app.cfg.missingFile()) {
+                // Record the first launch before offering the switch. An absent
+                // shortcut on a later launch is a choice, even after a crash.
+                app.save();
+                if(!app.saveFailed) enableFirstRunStartup(false);
+            }
+            app.run();
+        }
         catch (const std::exception& err) {
             if (IsWindow(app.hwnd)) DestroyWindow(app.hwnd);
             std::string details=err.what();

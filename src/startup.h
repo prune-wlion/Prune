@@ -1,7 +1,8 @@
 #pragma once
 
 namespace prune {
-// The --verify process uses a dedicated LocalAppData folder for both calls.
+// Verification uses a dedicated LocalAppData folder.
+void enableFirstRunStartup(bool verify);
 bool startupEnabled(bool verify);
 bool setStartup(bool enabled,bool verify);
 }

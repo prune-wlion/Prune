@@ -22,6 +22,7 @@ void persistence() {
     assert(!std::fclose(f));
     Config old;
     old.loadFile(file,false);
+    assert(!old.missingFile());
     assert(old.saved&&old.x==-880&&old.y==73&&old.zyDip==52&&old.beat.speed==165);
     assert(old.terrain.enabled&&old.terrain.autonomous&&old.terrain.avoidFullscreen&&old.terrain.autoInterior);
     assert(old.terrain.contrastEdges); // Legacy INI without a contrast preference.
@@ -48,6 +49,7 @@ void persistence() {
     assert(!std::fclose(f));
     Config malformed;
     malformed.loadFile(file,false);
+    assert(!malformed.missingFile());
     assert(malformed.terrain.speed==50&&malformed.terrain.bounce==150&&malformed.terrain.climb==100);
     assert(malformed.terrain.excluded==L"My App.exe;测试.exe"&&malformed.dip==68);
     assert(!terrain::validApp(L"a;b.exe")&&!terrain::validApp(L"a\nb.exe"));
@@ -57,6 +59,15 @@ void persistence() {
     Config clean;
     clean.loadFile(file,false);
     assert(clean.dip==68&&clean.terrain.excluded==L"sample.exe");
+    assert(DeleteFileW(file));
+    Config first;
+    assert(!first.missingFile());
+    first.loadFile(file,false);
+    assert(first.missingFile());
+    assert(first.save()&&!first.missingFile());
+    Config returning;
+    returning.loadFile(file,false);
+    assert(!returning.missingFile());
     assert(DeleteFileW(file));
 }
 

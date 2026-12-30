@@ -85,6 +85,11 @@ struct Startup {
 };
 }
 
+void enableFirstRunStartup(bool verify) {
+    // Only a manual menu action can move an existing shortcut to another copy.
+    Startup entry;
+    if(entry.inspect(verify,true)==State::Missing) entry.install(false);
+}
 bool startupEnabled(bool verify) {
     return Startup{}.inspect(verify,false)==State::Active;
 }

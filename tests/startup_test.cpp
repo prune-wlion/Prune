@@ -36,7 +36,7 @@ int main() {
     CoTaskMemFree(root);
     assert(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES);
     assert(!prune::startupEnabled(true));
-    assert(prune::setStartup(true,true));
+    prune::enableFirstRunStartup(true);
     assert(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES);
     assert(prune::startupEnabled(true));
     assert(prune::setStartup(true,true));
@@ -53,6 +53,7 @@ int main() {
     assert(CoInitializeEx(nullptr,COINIT_MULTITHREADED)==S_OK);
     assert(prune::setStartup(true,true));
     checkLink(path,true);
+    prune::enableFirstRunStartup(true);
     assert(!prune::startupEnabled(true));
     assert(!prune::setStartup(true,true));
     assert(!prune::setStartup(false,true));

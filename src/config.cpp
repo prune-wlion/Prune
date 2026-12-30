@@ -126,6 +126,11 @@ void Config::loadFile(const std::wstring& filename,bool verify) {
     if (legacy&&dip==128) dip=defaultSize;
     if (!hasZySize) zyDip=legacyZySize(dip);
 }
+bool Config::missingFile() const {
+    // A legacy, malformed or unreadable profile still belongs to an existing user.
+    return !path.empty() && GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES
+        && GetLastError()==ERROR_FILE_NOT_FOUND;
+}
 bool Config::save() const {
     if (path.empty()) return false;
     auto tmp=path+L".tmp";
