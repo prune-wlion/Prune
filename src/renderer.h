@@ -5,6 +5,7 @@
 #include "sculpt.h"
 
 namespace prune {
+namespace world { struct DoorLens; }
 struct Pose;
 struct FaceRig;
 struct NestActor {
@@ -42,11 +43,12 @@ public:
     const Frame& render(const Pose& pose,int size,bool orb=true, OrbPoint point={});
     const Frame& octopus(const Pose& pose,int size,float seconds,float excitement,float gait=0,float stride=0,const Blocker* nearFruit=nullptr);
     const Frame& attached(const Pose&,int size,float seconds,float excitement,float mount);
-    const Frame& ball(int size);
+    const Frame& ball(int size,const Blocker* front=nullptr);
     const Frame& sculpted(const sculpt::Mesh& m,int width,int height,float spanX,float spanY,
                           int side,const Blocker* a=nullptr,const Blocker* b=nullptr,float floor=-1);
     const Frame& nest(const sculpt::Mesh& shell,const sculpt::Mesh& furnishings,const sculpt::Mesh& front,
-                      int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned revision,float pitch=0);
+                      int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned revision,float pitch=0,
+                      const world::DoorLens* door=nullptr);
     // One-shot overlap for independent layered windows. Consumers that
     // don't opt in (including the room, export and tests) stay synchronous.
     void deferNextRead();

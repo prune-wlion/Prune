@@ -42,6 +42,90 @@ void check(const Mesh& m,bool hasDoor=false){
     assert(x0>=(hasDoor?-5.f:0.f)&&x1<=(hasDoor?437.f:432.f));
     assert(y0>=0&&y1<=432&&z0>=-216&&z1<=216);
 }
+// Real pixels, not just the hinge coordinates. A bare planar receiver
+// cannot shadow itself. Restoring the actual relief must give the knob a
+// short cast shadow away from the upper-left light on either dock.
+void doorLight(Renderer& gpu){
+    State s;
+    Mesh blank,leaf;
+    int worst=0;
+    for(bool left:{false,true})for(bool zy:{false,true}){
+        const float edge=left?0.f:432.f;
+        const auto door=EdgeDoor::make(left,edge,410,96,zy,432);
+        for(float a:{.4f,.48f,.53f,.58f,.64f,.75f,.88f,1.f}){
+            leaf.clear();
+            const auto lens=cube::edgeDoor(leaf,s,door,edge,a,1,zy);
+            auto paint=[&](const Mesh& mesh)->const Frame&{
+                return gpu.nest(blank,mesh,blank,432,0,1,nullptr,nullptr,~0u,0,&lens);
+            };
+            Mesh bare;
+            bare.vertices=leaf.vertices;
+            for(auto& v:bare.vertices)v.mat.rgb=0x888888;
+            for(size_t k=0;k<leaf.indices.size();k+=3){
+                auto* t=&leaf.indices[k];
+                auto& v=bare.vertices[t[0]];
+                if(v.mat.finish==sculpt::DoorPanel&&v.n.z>0&&
+                   bare.vertices[t[1]].mat.finish==sculpt::DoorPanel&&
+                   bare.vertices[t[2]].mat.finish==sculpt::DoorPanel)bare.tri(t[0],t[1],t[2]);
+            }
+            const auto& plane=paint(bare);
+            int lo=255,hi=0,count=0;
+            for(int k=0;k<432*432;++k){
+                unsigned c=plane.pixels[k];
+                if((c>>24)!=255)continue;
+                int px=k%432,py=k/432;
+                if(plane.alpha(px-3,py)!=255||plane.alpha(px+3,py)!=255||
+                   plane.alpha(px,py-3)!=255||plane.alpha(px,py+3)!=255)continue;
+                int g=(c>>8)&255;
+                lo=std::min(lo,g);hi=std::max(hi,g);++count;
+            }
+            assert(count>1500&&hi-lo<=2);
+            worst=std::max(worst,hi-lo);
+            if(a!=1)continue;
+            const auto& lit=paint(leaf);
+            std::vector<unsigned> normal(lit.pixels,lit.pixels+432*432);
+            // Suppress only the brass casting pass, leaving camera depth intact.
+            for(auto& v:leaf.vertices)if(v.mat.rgb==0xf4c47d)v.mat.finish=sculpt::Glow;
+            const auto& control=paint(leaf);
+            auto knob=door.knob(a);
+            float sum=0,x=0,y=0;
+            for(int k=0;k<432*432;++k){
+                float dx=k%432+.5f-knob.x,dy=k/432+.5f-knob.y;
+                if(std::hypot(dx,dy)<.063f*door.span)continue;
+                int weight=int((control.pixels[k]>>8)&255)-int((normal[k]>>8)&255);
+                if(weight<=0)continue;
+                sum+=weight;x+=dx*weight;y+=dy*weight;
+            }
+            assert(sum>0&&x>0&&y>0&&std::hypot(x,y)<.20f*door.span*sum);
+        }
+    }
+    printf("PASS 32 flat receivers, channel spread %d, four latch shadow directions\n",worst);
+}
+void latchOcclusion(Renderer& gpu){
+    Renderer hand;
+    hand.share(gpu);
+    Pose pose{};
+    for(int h:{32,48,96}){
+        gpu.render(pose,h,false,{});
+        Blocker fruit{&gpu,&pose,0,0,float(h),false,false,{}};
+        auto coverage=[&](const Blocker* body){
+            const Frame& f=hand.ball(h,body);
+            int total=0;
+            for(int k=0;k<f.width*f.height;++k)total+=f.pixels[k]>>24;
+            return total;
+        };
+        int full=coverage(nullptr);
+        assert(full>0&&coverage(&fruit)==0);
+        for(float side:{-1.f,1.f}){
+            fruit.cx=side*.43f*h;
+            int partial=coverage(&fruit);
+            assert(partial>0&&partial<full);
+            fruit.cx=side*.70f*h;
+            assert(coverage(&fruit)==full);
+        }
+    }
+    puts("PASS latch occlusion and release on both docks");
+}
 void test(){
     std::filesystem::create_directories("verification/world/room");
     CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
@@ -49,6 +133,8 @@ void test(){
     Room room;
     Renderer p;
     p.init();
+    doorLight(p);
+    latchOcclusion(p);
     printf("D3D11 %s %dx MSAA\n",p.software()?"software":"hardware",p.samples());
     Mesh shell,props,front;
     unsigned revision=0;
@@ -219,15 +305,14 @@ void test(){
         for(bool zy:{false,true})for(int size:{32,39,48,64,96}){
             const float boundary=left?0.f:432.f;
             auto leaf=EdgeDoor::make(left,boundary,410,size,zy,432);
-            props.clear();cube::edgeDoor(props,s,leaf,boundary,1,1);
+            props.clear();const auto lens=cube::edgeDoor(props,s,leaf,boundary,1,1,zy);
             check(props,true); // bevel spans both sides of the pivot
             float top=410,bottom=0,extent=0,base=0,crown=410;
             for(auto& v:props.vertices){
-                top=std::min(top,v.p.y);bottom=std::max(bottom,v.p.y);
-                extent=std::max(extent,(v.p.x-boundary)*leaf.out);
-                const float mid=410-leaf.rise*.5f;
-                const float rest=mid+(v.p.y-mid)/EdgeDoor::lens((v.p.z+leaf.span+5)/leaf.span);
-                base=std::max(base,rest);crown=std::min(crown,rest);
+                const auto pt=lens.project(v.p.x,v.p.y,v.p.z);
+                top=std::min(top,pt.y);bottom=std::max(bottom,pt.y);
+                extent=std::max(extent,(pt.x-boundary)*leaf.out);
+                base=std::max(base,v.p.y);crown=std::min(crown,v.p.y);
             }
             assert(std::abs(base-410)<.01f&&std::abs(base-crown-leaf.rise)<.02f);
             assert(bottom-top>=1.35f*size-.02f&&bottom-top<1.5f*size);

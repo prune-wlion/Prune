@@ -5,13 +5,18 @@ cbuffer NestCamera : register(b2) {
     float4 nestLens;          // cos yaw, sin yaw, zoom / 216, camera=1, key=2
     float4 nestDepthScale;    // perspective, software flag, cos pitch, sin pitch
     float4 nestActor;         // centre x/y/z, half the native body height
+    float4 nestDoor;          // hinge centre in world space, reciprocal focus
+    float4 nestLightBox;      // shadow centre, extent, door width
 };
 Texture2D<float> nestDepth : register(t1);
 SamplerComparisonState nestCompare : register(s1);
 
+// Geometry uses Y down. Surface shading uses Y up.
+static const float3 nestSun=float3(-.40,.65,.63);
+static const float2 nestShear=float2(-nestSun.x,nestSun.y)/nestSun.z;
 float2 nestLight(float3 world) {
     // Parallel rays along the same direction as the native satin shader.
-    return (world.xy-216 + float2(.40,.65)/.63*world.z)/736;
+    return (world.xy-nestLightBox.xy+nestShear*world.z)/nestLightBox.z;
 }
 float4 nestProject(float3 world) {
     if(nestLens.w>1.5)

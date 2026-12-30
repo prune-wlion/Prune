@@ -26,7 +26,7 @@ inline V rotate(V a,V r){return rotateZ(rotateY(rotateX(a,r.x),r.y),r.z);}
 inline float step(float t,float a,float b){float u=std::clamp((t-a)/(b-a),0.f,1.f);return u*u*(3-2*u);}
 inline float gate(float t,float a,float b,float c,float d){return step(t,a,b)*(1-step(t,c,d));}
 inline float bump(float t,float a,float b,float c){return gate(t,a,b,b,c);}
-enum Finish{Matte,Snow,Satin,Glass,Glow,Ink,Metal,Lime,Plush,Contact};
+enum Finish{Matte,Snow,Satin,Glass,Glow,Ink,Metal,Lime,Plush,Contact,DoorPanel};
 struct Material{uint32_t rgb;float alpha=1;Finish finish=Matte;};
 struct Vertex{V p,n;Material mat;};
 struct Mesh{

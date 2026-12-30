@@ -29,8 +29,10 @@ def arrow_pixels():
 class Lab(WorldSession):
     cursor=None
     data=None
+    probe=None
     def _packet(self):
         shots=super()._packet()
+        if self.probe:self.probe(shots)
         if not self.cursor:return shots
         if self.data is None:self.data=arrow_pixels()
         return (*shots,("Cursor",focus.Frame(1,*self.cursor,36,36,self.data)))
@@ -637,6 +639,22 @@ def indoor(s,more=False):
         print('PASS play',k,flush=True)
     s.save('carpet' if more else 'indoor')
 
+def doorway_overlap(door, body, left):
+    # Count opaque intersections, excluding the foreground vine. Both
+    # sources are our own --verify surfaces in physical desktop pixels.
+    trim=round(door.height*12/432)+1
+    lo=max(door.left+(trim if left else 0),body.left)
+    hi=min(door.left+door.width-(0 if left else trim),body.left+body.width)
+    if lo>=hi:return 0
+    total=0
+    for y in range(max(door.top,body.top),min(door.top+door.height,body.top+body.height)):
+        i=((y-door.top)*door.width+lo-door.left)*4+3
+        j=((y-body.top)*body.width+lo-body.left)*4+3
+        n=(hi-lo)*4
+        total+=sum(a>192 and b>192 for a,b in zip(door.data[i:i+n:4],body.data[j:j+n:4]))
+    return total
+
+
 def threshold(s,left=False):
     """A closed door, both home routes and both exits without moving the house."""
     from record_bean import position
@@ -677,6 +695,20 @@ def threshold(s,left=False):
             seen=set()
             measured=[]
             h=actor.m(7)
+            key="Zy" if who else "Body"
+            overlap=0
+            def probe(shots):
+                nonlocal overlap
+                layers=dict(shots)  # _packet returns native back-to-front order.
+                if "Nest" not in layers or layers["Nest"].width<=r.right-r.left:return
+                for name in ([key] if who else [key,"Ball"]):
+                    if name not in layers:continue
+                    count=doorway_overlap(layers["Nest"],layers[name],left)
+                    if not count:continue
+                    check(list(layers).index(name)>list(layers).index("Nest"),
+                          f"{name} behind the swinging leaf at {count} opaque pixels")
+                    if name==key:overlap=max(overlap,count)
+            s.probe=probe
             check(p.m(204 if coming else 218,1<<who),"transition")
             start=time.monotonic()
             def verify(t):
@@ -723,10 +755,12 @@ def threshold(s,left=False):
                       "lost approach stages or stopped on sill")
             else:
                 check(({14,15,17} if not who else {14,13,16,17})<=stages,"lost exit stages")
+            s.probe=None
             check(measured,"no opening for this pet")
+            check(overlap>.035*h*h,f"no visible crossing over leaf for {key}, peak overlap {overlap}")
             s.take(.37)
             check(s.grab().width==r.right-r.left and p.m(206)==0,"return to grip")
-            print("PASS edge",who,coming,sorted(stages),sorted(seen),flush=True)
+            print("PASS edge",who,coming,sorted(stages),sorted(seen),"front pixels",overlap,flush=True)
     s.save(prefix+"threshold")
     world_capture.FPS=original
 

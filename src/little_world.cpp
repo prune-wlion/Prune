@@ -718,7 +718,7 @@ void Engine::drawHome(gd::Graphics& g){
         const float swing=std::max(greet.swing,openDoor);
         // Exactly one mesh swings about the jamb. Nothing is drawn in
         // the plane of the doorframe, including behind the two residents.
-        if(swing>0)cube::edgeDoor(leafMesh,s,n.leaf,boundary,swing,n.scale,pinkDoor);
+        const auto lens=cube::edgeDoor(leafMesh,s,n.leaf,boundary,swing,n.scale,pinkDoor);
         NestActor visitors[2]{};
         if(edge&&greet.id>=0&&swing>0){
             float u=std::clamp((greet.age-.7f)/5.8f,0.f,1.f);
@@ -735,7 +735,7 @@ void Engine::drawHome(gd::Graphics& g){
             }
         }
         auto& f=porchStage.nest(porch,leafMesh,empty,side,0,1,
-            visitors[0].pose?&visitors[0]:nullptr,visitors[1].pose?&visitors[1]:nullptr,1);
+            visitors[0].pose?&visitors[0]:nullptr,visitors[1].pose?&visitors[1]:nullptr,1,0,&lens);
         // At a grazing angle the finite bevel and the two knobs would
         // otherwise pop into view as soon as swing changes from zero.
         const float visibility=smooth(swing/.078f);

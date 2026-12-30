@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "edge_door.h"
 #include "lid_rig.h"
 #include "motion.h"
 #include "model.h"
@@ -66,7 +67,7 @@ struct Renderer::State {
         UINT count=0;
     };
     struct Camera {
-        float lens[4],depthScale[4],actor[4];
+        float lens[4],depthScale[4],actor[4],door[4],lightBox[4];
     };
     static constexpr UINT nestSize=768;
     ComPtr<ID3D11Buffer> camera;
@@ -402,7 +403,8 @@ struct Renderer::State {
         ctx->DrawIndexed(b.count,0,0);
     }
     void nest(const sculpt::Mesh& room,const sculpt::Mesh& furniture,const sculpt::Mesh& front,
-              int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned version,float pitch){
+              int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned version,float pitch,
+              const world::DoorLens* door){
         if(!camera)setupCamera();
         if(pixels!=frame.width||pixels!=frame.height)resize(0,pixels,pixels);
         if(!cached||revision!=version){
@@ -424,7 +426,15 @@ struct Renderer::State {
         const float t=std::clamp(std::max(std::abs(yaw),pitch)/.610865f,0.f,1.f);
         const float u=t*t*(3-2*t);
         Camera view={{std::cos(yaw),std::sin(yaw),zoom/216.f,2},
-                     {u/1750.f,warp?1.f:0.f,std::cos(pitch),std::sin(pitch)},{}};
+                     {u/1750.f,warp?1.f:0.f,std::cos(pitch),std::sin(pitch)},{},{},{216,216,736,world::RoomDoor::width}};
+        if(door&&door->span>0){
+            view.door[0]=door->x;view.door[1]=door->y;
+            view.door[2]=door->z;view.door[3]=door->invFocus();
+            // Keep the key centred on the hinge for the whole swing. The
+            // leaf and its hardware cover the same texel range at every DPI.
+            view.lightBox[0]=door->x;view.lightBox[1]=door->y;
+            view.lightBox[2]=3.75f*door->span+14;view.lightBox[3]=door->span;
+        }
 
         // Other windows share the immediate context. Never leave a room lens,
         // premultiplied blending, or a shadow resource bound across frames.
@@ -607,8 +617,11 @@ const Frame& Renderer::attached(const Pose& p,int size,float t,float excitement,
     s->render(p,size,false,{},t,excitement,0,0,nullptr,nullptr,mount);
     return s->frame;
 }
-const Frame& Renderer::ball(int size) {
-    s->render(Pose{},size,true,{0,0,0},-2);
+const Frame& Renderer::ball(int size,const Blocker* front) {
+    // The hand is still holding the brass knob as Prune passes it.
+    // Use the same body depth prepass as the two-pet contact renderer.
+    s->render(Pose{},size,true,{0,0,front?-1.32f:0.f},-2,0,0,0,
+              front?front->renderer->s.get():nullptr,front);
     return s->frame;
 }
 const Frame& Renderer::sculpted(const sculpt::Mesh& m,int width,int height,float spanX,float spanY,
@@ -620,8 +633,9 @@ const Frame& Renderer::sculpted(const sculpt::Mesh& m,int width,int height,float
     return s->frame;
 }
 const Frame& Renderer::nest(const sculpt::Mesh& shell,const sculpt::Mesh& furnishings,const sculpt::Mesh& front,
-                            int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned revision,float pitch){
-    s->nest(shell,furnishings,front,std::max(pixels,1),yaw,zoom,p,z,revision,pitch);
+                            int pixels,float yaw,float zoom,const NestActor* p,const NestActor* z,unsigned revision,float pitch,
+                            const world::DoorLens* door){
+    s->nest(shell,furnishings,front,std::max(pixels,1),yaw,zoom,p,z,revision,pitch,door);
     return s->frame;
 }
 float Renderer::floorGap(const Pose& p) const {

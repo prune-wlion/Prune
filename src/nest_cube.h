@@ -436,11 +436,11 @@ inline void doorLeaf(Mesh& m,const State&,float yaw,V hinge,float widthScale=1,f
             for(size_t j=0;j<edge.size();++j){
                 V t=edge[j?j-1:edge.size()-2]-edge[(j+1)%(edge.size()-1)];
                 V n=unit({0,t.z,-t.y})*std::cos(a)+V{face*std::sin(a),0,0};
-                auto v=m.add(edge[j],n,{vine::pigment(shade,glaze,i*.2f)});
+                auto v=m.add(edge[j],n,{vine::pigment(shade,glaze,i*.2f),1,i==5?DoorPanel:Matte});
                 if(i&&j)m.quad(v-edge.size()-1,v-edge.size(),v,v-1);
             }
         }
-        auto center=m.add({face*3.5f,343,57},{face,0,0},{base});
+        auto center=m.add({face*3.5f,343,57},{face,0,0},{base,1,DoorPanel});
         for(unsigned j=center-unsigned(flank.size());j+1<center;++j)m.tri(center,j,j+1);
         m.tube(contour(3.53f*face,6),1.18f,{rim,1,Satin},8);
 
@@ -503,18 +503,14 @@ inline void entry(Mesh& m,const State& s,float open,bool zy=false,float growth=1
 
 // The entrance is flush to the edge, in the YZ plane. The hinge stays
 // on the work-area boundary. Only the actual leaf turns into desktop X.
-inline void edgeDoor(Mesh& m,const State& s,const EdgeDoor& door,float boundary,float amount,float scale,bool zy=false){
-    if(amount<=0||door.span<=0)return;
-    const auto start=m.vertices.size();
+inline DoorLens edgeDoor(Mesh& m,const State& s,const EdgeDoor& door,float boundary,float amount,float scale,bool zy=false){
+    if(amount<=0||door.span<=0||scale<=0)return {};
     const float z=-door.span/scale-5,mid=410-.5f*door.rise/scale;
     doorLeaf(m,s,door.out*EdgeDoor::turn*amount,{boundary,0,z},
              door.span/(114*scale),door.rise/(141*scale),zy);
-    for(auto j=start;j<m.vertices.size();++j){
-        auto& p=m.vertices[j].p;
-        const float k=EdgeDoor::lens((p.z-z)*scale/door.span);
-        p.x=boundary+(p.x-boundary)*k;
-        p.y=mid+(p.y-mid)*k;
-    }
+    // Do not bake the perspective divide into the mesh. It changes the
+    // plane seen by the shadow map but leaves the normal untransformed.
+    return {boundary,mid,z,door.span/scale};
 }
 
 }

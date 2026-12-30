@@ -1,4 +1,4 @@
-# Prune 2.1.2 · Windows x64
+# Prune 2.1.3 · Windows x64
 
 解压到固定文件夹，双击 Prune.exe 就能用。如果旧版还在运行，先右键点宠物，选「退出 Prune」。
 

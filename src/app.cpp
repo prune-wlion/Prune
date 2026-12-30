@@ -499,10 +499,9 @@ struct Pet : Actor {
                     if(house.transit.route[i].raise){
                         house.transit.route[i].raise=false;
                         constexpr UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE;
+                        // Cross on the camera side of the leaf. Only the
+                        // fixed jamb may hide the body (see clipAtDoor).
                         SetWindowPos(a.hwnd,HWND_TOPMOST,0,0,0,0,flags);
-                        // The projected leaf is between the viewer and the
-                        // residents. The hand uses the separate pass layer.
-                        if(!house.n.view)SetWindowPos(house.n.hwnd,HWND_TOPMOST,0,0,0,0,flags);
                     }
                 }
                 if((previousReserve&(1<<i))&&!(mask&(1<<i))){
@@ -526,7 +525,15 @@ struct Pet : Actor {
                 if(!house.hidden(i))house.petals.pet[i].update(float(a.pos.x()),float(a.pos.y()),
                     (!i||cfg.friendVisible)?float(a.pos.height()):0.f,i,false);
             }
+            const bool wasVisible=house.n.revealed;
             house.present(dt);
+            // A fullscreen pause can hide and re-show the nest halfway
+            // through a crossing. Restore the stack once on that transition.
+            if(!wasVisible&&house.n.revealed){
+                constexpr UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE;
+                for(int i:{0,1})if(house.transit.route[i].atEdge())
+                    SetWindowPos(i?zy.hwnd:hwnd,HWND_TOPMOST,0,0,0,0,flags);
+            }
         }
     }
     void home(){
@@ -830,14 +837,23 @@ struct Pet : Actor {
             if(backgroundTest(verify)) omitFromDesktop(passingWindow);
         }
         const bool clip=pulling&&route.atEdge()&&std::abs(route.hand.x-route.leaf.edge)<.15f*pos.height();
-        bool redraw=passSize!=pos.height()||clip||clippedHand;
-        clippedHand=clip;
+        const int x=int(std::lround(pulling?route.hand.x:friends.ballX));
+        const int y=int(std::lround(pulling?route.hand.y:friends.ballY));
+        // An owned popup must stay above its owner. Mask the hand against
+        // the actual plum mesh while it jumps in front of the latch.
+        auto front=mask();
+        front.cx-=x;front.cy-=y;
+        const bool cover=pulling&&route.atEdge()&&
+            (route.stage==world::Journey::Leap||route.stage==world::Journey::HopOut)&&
+            std::abs(front.cx)<.75f*front.height&&std::abs(front.cy)<.75f*front.height;
+        bool redraw=passSize!=pos.height()||clip||cover||clippedHand;
+        clippedHand=clip||cover;
         if(redraw) {
             if(!passSize)ballRenderer.share(gpu);
-            ballRenderer.ball(pos.height());passSize=pos.height();
+            ballRenderer.ball(pos.height(),cover?&front:nullptr);passSize=pos.height();
         }
         const Frame& f=ballRenderer.frame();
-        POINT dst{int(std::lround(pulling?route.hand.x:friends.ballX))-f.cx,int(std::lround(pulling?route.hand.y:friends.ballY))-f.cy},src{};
+        POINT dst{x-f.cx,y-f.cy},src{};
         if(clip)clipAtDoor(f,dst.x,route.leaf);
         if(redraw) {
             SIZE size{f.width,f.height};
@@ -848,10 +864,6 @@ struct Pet : Actor {
         if(redraw||!passed) ballFrames.write(f.pixels,f.width,f.height,1);
         SetWindowPos(passingWindow,HWND_TOP,dst.x,dst.y,0,0,
             SWP_NOACTIVATE|SWP_NOSIZE|SWP_SHOWWINDOW|SWP_NOOWNERZORDER|(passed?SWP_NOZORDER:0));
-        // Showing an owned popup can also lift its owner (the fruit) on
-        // Windows. Put the leaf just under the hand, ahead of the body.
-        if(pulling&&route.atEdge()&&!passed&&!house.n.view)
-            SetWindowPos(house.n.hwnd,passingWindow,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         passed=true;
     }
     Actor& mainPet() { return *this; }
@@ -879,11 +891,12 @@ struct Pet : Actor {
             else ex&=~LONG_PTR(WS_EX_TRANSPARENT);
             if(ex!=old) SetWindowLongPtrW(w,GWL_EXSTYLE,ex);
             constexpr UINT flags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE;
-            SetWindowPos(w,cfg.topmost?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,
+            const bool above=cfg.topmost||house.transit.route[w==zy.hwnd].atEdge();
+            SetWindowPos(w,above?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,
                          flags|(ex!=old?SWP_FRAMECHANGED:0));
             // A newly shown layered window can keep its original z band.
             // Retry only on an explicit style change, never on every frame.
-            if (cfg.topmost&&!(GetWindowLongPtrW(w,GWL_EXSTYLE)&WS_EX_TOPMOST)) {
+            if (above&&!(GetWindowLongPtrW(w,GWL_EXSTYLE)&WS_EX_TOPMOST)) {
                 SetWindowPos(w,HWND_NOTOPMOST,0,0,0,0,flags);
                 SetWindowPos(w,HWND_TOPMOST,0,0,0,0,flags);
             }

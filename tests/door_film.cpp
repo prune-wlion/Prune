@@ -83,8 +83,11 @@ struct Studio {
         int recess=0;
         paste(f,left,p.x()-f.cx,p.y()-f.cy,recess);
         if(!i&&j.handOut){
-            const auto& ball=hand.ball(p.height());
-            paste(ball,left,std::lround(j.hand.x)-ball.cx,std::lround(j.hand.y)-ball.cy);
+            const int x=std::lround(j.hand.x),y=std::lround(j.hand.y);
+            Blocker fruit{&gpu,&pose,float(p.x()-x),float(p.y()-y),float(p.height()),false,false,point};
+            const bool jumping=j.stage==Journey::Leap||j.stage==Journey::HopOut;
+            const auto& ball=hand.ball(p.height(),jumping?&fruit:nullptr);
+            paste(ball,left,x-ball.cx,y-ball.cy);
         }
     }
 };

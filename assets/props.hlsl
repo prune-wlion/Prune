@@ -91,6 +91,14 @@ Sample3D propVS(Solid v) {
             o.section=show-.005;
         }
         o.p=nestProject(v.p);
+        if(nestDoor.w>0 && nestLens.w<1.5){
+            // The porch is viewed about the hinge. Preserve clip-space w so
+            // the two passes agree on the exact point on the moving panel.
+            float dw=-(v.p.z-nestDoor.z)*nestDoor.w;
+            o.p.xy+=(nestDoor.xy-216)*float2(1,-1)*(dw/216);
+            o.p.z+=.5*dw;
+            o.p.w+=dw;
+        }
         if(group==8||group==9){
             // Exterior geometry shares the lens, full depth, and MSAA
             // buffer. The inward-facing portal must survive the wall cut.
@@ -119,6 +127,34 @@ void casterPS(Sample3D s) {
     clip(s.tint.a-.60);
     if(s.finish==3||s.finish==4||s.finish==5||s.finish==9)discard;
 }
+// The two flat faces of the leaf can pass through grazing incidence.
+// Comparing every neighbour with the centre depth creates dark lines on
+// the door itself. Measure height above the actual plane at each texel.
+// The signed distance stays finite even when the panel is edge-on.
+float doorShade(float3 world,float3 normal,float incidence) {
+    float3 plane=normal*float3(1,-1,1);
+    float d=plane.z-dot(plane.xy,nestShear);
+    float2 texel=(nestLight(world)+.5)*768;
+    int2 center=int2(floor(texel));
+    float2 f=frac(texel)-.5;
+    float sum=0;
+    // Quadratic weights keep contact continuous across shadow texels.
+    float2 low=.5*(.5-f)*(.5-f);
+    float2 mid=.75-f*f;
+    float2 high=1-low-mid;
+    float rayScale=1/(max(.05,incidence)*nestLightBox.w);
+    [unroll] for(int y=-1;y<=1;y++)
+    [unroll] for(int x=-1;x<=1;x++){
+        float2 delta=(float2(x,y)-f)*(nestLightBox.z/768.);
+        float z=(.5-nestDepth.Load(int3(center+int2(x,y),0)))*1024;
+        float height=dot(plane.xy,delta)+(z-world.z)*d;
+        float weight=(x<0?low.x:x>0?high.x:mid.x)*(y<0?low.y:y>0?high.y:mid.y);
+        float penumbra=1-smoothstep(.060,.242,height*rayScale);
+        sum+=weight*smoothstep(.070,.56,height)*penumbra;
+    }
+    return .68*sum*smoothstep(.04,.41,incidence);
+}
+
 float4 propPS(Sample3D s): SV_TARGET {
     if(nestLens.w>0 && nestLens.x*nestDepthScale.z>.987) {
         float r=25*smoothstep(.987,1,nestLens.x*nestDepthScale.z);
@@ -173,8 +209,9 @@ float4 propPS(Sample3D s): SV_TARGET {
         return float4(c*s.tint.a,s.tint.a);
     }
     float3 n=normalize(s.n);
-    float3 sun=normalize(float3(-.40,.65,.63));
+    float3 sun=normalize(nestSun);
     float l=dot(n,sun);
+    float3 worldNormal=n;
     n=nestViewNormal(n);
     float rim=pow(1-saturate(n.z),3);
     float soft=smoothstep(-.70,1.08,l);
@@ -221,9 +258,15 @@ float4 propPS(Sample3D s): SV_TARGET {
     if(s.finish!=3&&s.finish!=4&&s.finish!=5){
         float shadow,ground=0;
         [branch] if(nestLens.w>0){
-            shadow=nestShade(s.fabric,l);
+            // Finish 10 is DoorPanel. The arch relief and brass knob still
+            // cast from their real meshes, including in the room view.
+            [branch] if(s.finish==10) shadow=doorShade(s.fabric,worldNormal,l);
+            else {
+                shadow=nestShade(s.fabric,l);
+                if(nestDoor.w>0) shadow*=smoothstep(.02,.40,l);
+            }
             // Warm indirect light from the timber floor lifts the inner wall.
-            float side=smoothstep(189,201,abs(s.fabric.x-216));
+            float side=nestDoor.w>0 ? 0 : smoothstep(189,201,abs(s.fabric.x-216));
             // A soft fill from the open face keeps the back joinery readable.
             c+=base*float3(.29,.265,.24)*saturate(-nestLens.x)*saturate(n.z)*saturate(-l*1.6);
             c+=base*float3(.18,.145,.105)*side*saturate(-l*1.65);

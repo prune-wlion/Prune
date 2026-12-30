@@ -103,7 +103,7 @@ Varying vsMain(Vertex v) {
 }
 float4 psMain(Varying i) : SV_TARGET {
     float3 n=normalize(i.n);
-    float l=dot(n,normalize(float3(-.40,.65,.63)));
+    float l=dot(n,normalize(nestSun));
     float3 attenuation=1;
     [branch] if(nestLens.w>0)
         attenuation-=float3(.18,.20,.145)*nestShade(i.world,l);

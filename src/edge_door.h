@@ -50,6 +50,18 @@ struct RoomDoor {
     }
 };
 
+// The close-up observes the rigid door from a point opposite the hinge.
+// This lens belongs to the camera only, never to the key-light pass.
+struct DoorLens {
+    static constexpr float focalSpans=10.8f;
+    float x=0,y=0,z=0,span=0;
+    float invFocus() const { return span>0 ? 1/(focalSpans*span) : 0; }
+    Point project(float px,float py,float pz) const {
+        const float w=1-(pz-z)*invFocus();
+        return {x+(px-x)/w,y+(py-y)/w};
+    }
+};
+
 // One physical hinge shared by the rendered leaf, the two contact points
 // and the desktop actors. Distances here are pixels, measured into the work
 // area from the hinge. Only the mesh builder converts to room coordinates.
@@ -67,7 +79,7 @@ struct EdgeDoor {
     // The porch uses a separate view from the room. Project about the
     // fixed hinge at mid-height. Relative depth is measured in spans
     // towards the viewer. Use this lens for geometry AND contacts.
-    static float lens(float depth){return 1.f/(1-depth/10.8f);}
+    static float lens(float depth){return 1.f/(1-depth/DoorLens::focalSpans);}
     float tip(float swing)const{
         return span*std::sin(turn*swing)*lens(std::cos(turn*swing));
     }

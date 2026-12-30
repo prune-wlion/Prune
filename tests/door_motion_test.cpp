@@ -40,7 +40,7 @@ float knobs(){
         float last=0;
         for(int step=1;step<=40;++step){
             float angle=step*.025f;
-            m.clear();cube::edgeDoor(m,s,d,edge/k,angle,k,zy);
+            m.clear();const auto lens=cube::edgeDoor(m,s,d,edge/k,angle,k,zy);
             const auto latch=d.knob(angle);
             float best=1.e8f;
             int seen=0;bool inside=false;
@@ -49,8 +49,9 @@ float knobs(){
                 if(v.mat.rgb!=0xf4c47d){inside=false;continue;}
                 if(inside)continue;
                 inside=true;++seen;
-                auto center=(v.p+m.vertices[q+1].p)*(.5f*k);
-                best=std::min(best,std::hypot(center.x-latch.x,center.y-latch.y));
+                const auto c=(v.p+m.vertices[q+1].p)*.5f;
+                const auto center=lens.project(c.x,c.y,c.z);
+                best=std::min(best,std::hypot(center.x*k-latch.x,center.y*k-latch.y));
             }
             assert(seen==2&&best<.06f);
             error=std::max(error,best);
