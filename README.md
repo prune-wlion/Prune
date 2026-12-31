@@ -20,10 +20,10 @@
 </tr>
 <tr>
 <td><img src="media/rhythm.gif" alt="Ripples spread under the two pets on the taskbar"><br>You tap the keys, zy pats the taskbar, and prune bobs along.</td>
-<td><img src="media/clocks.gif" alt="A countdown above prune and a stopwatch above zy"><br>prune counts down your five-minute break. zy times how long it actually lasts.</td>
+<td><img src="media/clocks.gif" alt="A countdown above prune and a stopwatch above zy"><br>You can run prune’s countdown and zy’s stopwatch at the same time.</td>
 </tr>
 <tr>
-<td><img src="media/side-nest.gif" alt="The room turns in 3D as leaves tumble from the frame"><br>Pull the ring on the vine to peek inside. Grab a corner to turn the room.</td>
+<td><img src="media/side-nest.gif" alt="The room turns in 3D as leaves tumble from the frame"><br>Pull the ring on the vine to peek inside.</td>
 <td><img src="media/dreams.gif" alt="prune and zy settle together into a pink cushion"><br>There’s a perfectly good bed upstairs. They’ve decided to sleep on the desktop.</td>
 </tr>
 </table>

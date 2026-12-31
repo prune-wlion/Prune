@@ -20,10 +20,10 @@
 </tr>
 <tr>
 <td><img src="media/rhythm.gif" alt="任务栏上，波纹从两只脚下荡开"><br>你敲键盘，zy 拍任务栏，prune 跟着一颠一颠的。</td>
-<td><img src="media/clocks.gif" alt="prune 头上的倒计时和 zy 头上的正计时"><br>说好只歇五分钟。prune 倒计时，zy 记着你到底歇了多久。</td>
+<td><img src="media/clocks.gif" alt="prune 头上的倒计时和 zy 头上的正计时"><br>prune 的倒计时和 zy 的秒表可以同时用。</td>
 </tr>
 <tr>
-<td><img src="media/side-nest.gif" alt="转动立体小屋，花叶从边框上落下来"><br>拉一下藤蔓上的圆环，小屋就出来了。捏住屋角还能转。</td>
+<td><img src="media/side-nest.gif" alt="转动立体小屋，花叶从边框上落下来"><br>拉一下藤蔓上的圆环，小屋就出来了。</td>
 <td><img src="media/dreams.gif" alt="prune 和 zy 在粉色软垫里依偎着睡着了"><br>明明楼上有床，偏要挤在桌面上睡。</td>
 </tr>
 </table>
