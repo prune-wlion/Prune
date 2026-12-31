@@ -3,3 +3,4 @@ dist/
 verification/
 __pycache__/
 *.pyc
+/assets/props/
