@@ -2,28 +2,29 @@
 
 ![黄昏的窗沿上，prune 和 zy 挤在一把蓝白条纹伞下](media/banner.webp)
 
-<p align="center"><strong>在 Windows 桌面养一颗小李子和一只豆豆章鱼。</strong><br>
-等它们站上窗沿，试试把窗口往上一提，再关掉。</p>
+<p align="center"><strong>在 Windows 桌面养一颗小李子和一只豆豆章鱼。</strong></p>
 
 <p align="center"><a href="https://github.com/prune-wlion/Prune/releases/latest/download/Prune-Windows-x64.zip"><img src="media/download-zh.svg" alt="下载 Windows x64 版" width="262" height="46"></a><br>
 <a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-in-motion.mp4">下载 54 秒短片</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest">更新记录</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-media.zip">原图和动图</a></p>
 
-## 同一扇窗，两种走法
+## 认识一下它俩
 
-**prune** 滚到窗沿，身子往下一压，蹦到隔壁。身边那颗绿球就是它的手。**zy** 喜欢顺着窗边爬，几只短触手轮流抓紧。平时看着挺乖，拎起来试试就知道了。
+**prune** 是颗小李子。绕着它转的那颗绿球就是它的手，开门、拿东西都靠它。
+
+**zy** 是只豆豆章鱼。自己倒挂在窗口底下挺自在，你用鼠标把它拎起来，它可就不乐意了。
 
 <table>
 <tr>
-<td width="50%"><img src="media/crossing.gif" alt="zy 攀上窗沿，prune 跳到另一扇窗"><br><b>借个落脚的地方</b><br>挪一挪隔壁的窗口，看看 prune 怎么落地。</td>
-<td width="50%"><img src="media/bubbles.gif" alt="zy 朝 prune 吹了个泡泡"><br><b>让它们自己玩一会儿</b><br>把两只放在一起。说不定 zy 又有了鬼点子。</td>
+<td width="50%"><img src="media/crossing.gif" alt="zy 攀上窗沿，prune 跳到另一扇窗"><br>zy 好不容易爬上来，prune 又跳到隔壁去了。</td>
+<td width="50%"><img src="media/bubbles.gif" alt="zy 朝 prune 吹了个泡泡"><br>zy 吹了个泡泡，俩小家伙一起仰着头看。</td>
 </tr>
 <tr>
-<td><img src="media/rhythm.gif" alt="任务栏上，波纹从两只脚下荡开"><br><b>敲几个字</b><br>把它们放到任务栏上，留意 zy 拍下去的那一下。</td>
-<td><img src="media/clocks.gif" alt="prune 头上的倒计时和 zy 头上的正计时"><br><b>各管一只钟</b><br>右键点 prune 设专注倒计时，点 zy 从零开始计时。</td>
+<td><img src="media/rhythm.gif" alt="任务栏上，波纹从两只脚下荡开"><br>你敲键盘，zy 拍任务栏，prune 跟着一颠一颠的。</td>
+<td><img src="media/clocks.gif" alt="prune 头上的倒计时和 zy 头上的正计时"><br>说好只歇五分钟。prune 倒计时，zy 记着你到底歇了多久。</td>
 </tr>
 <tr>
-<td><img src="media/side-nest.gif" alt="转动立体小屋，花叶从边框上落下来"><br><b>藤蔓后面藏着家</b><br>拉开屏幕边缘的圆环，捏住屋角转着看。</td>
-<td><img src="media/dreams.gif" alt="prune 和 zy 在粉色软垫里依偎着睡着了"><br><b>挤一挤，刚好睡下两个</b><br>什么时候玩，什么时候打盹，都由它们自己决定。</td>
+<td><img src="media/side-nest.gif" alt="转动立体小屋，花叶从边框上落下来"><br>拉一下藤蔓上的圆环，小屋就出来了。捏住屋角还能转。</td>
+<td><img src="media/dreams.gif" alt="prune 和 zy 在粉色软垫里依偎着睡着了"><br>明明楼上有床，偏要挤在桌面上睡。</td>
 </tr>
 </table>
 

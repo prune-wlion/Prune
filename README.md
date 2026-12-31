@@ -2,28 +2,29 @@
 
 ![prune and zy share a striped umbrella on a window at dusk](media/banner.webp)
 
-<p align="center"><strong>A plum and an octopus live on your Windows desktop.</strong><br>
-Move a window with one of them on it. Then try closing it.</p>
+<p align="center"><strong>A plum and an octopus live on your Windows desktop.</strong></p>
 
 <p align="center"><a href="https://github.com/prune-wlion/Prune/releases/latest/download/Prune-Windows-x64.zip"><img src="media/download.svg" alt="Download for Windows x64" width="262" height="46"></a><br>
 <a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-in-motion.mp4">Download the 54-second film</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-media.zip">Full-size captures</a></p>
 
-## Two ways up a window
+## Meet prune and zy
 
-**prune** rolls up to a gap, squashes down and springs across. The little green orb is how prune grabs things. **zy** takes the side of the window, one soft tentacle at a time. Try picking zy up and see how long that calm expression lasts.
+**prune** uses that little green ball as a hand. It’s hard to open a door when you’re a plum.
+
+**zy** is an octopus who’s perfectly happy hanging upside down from a window. Pick zy up with your mouse, though, and the wriggling starts.
 
 <table>
 <tr>
-<td width="50%"><img src="media/crossing.gif" alt="zy climbs a window while prune jumps to the next one"><br><b>Mind the gap</b><br>Move the second window and watch the landing.</td>
-<td width="50%"><img src="media/bubbles.gif" alt="zy blows a bubble towards prune"><br><b>Give them a minute</b><br>Leave them side by side. Sometimes zy has an idea.</td>
+<td width="50%"><img src="media/crossing.gif" alt="zy climbs a window while prune jumps to the next one"><br>Just as zy gets to the top, prune hops over to the next window.</td>
+<td width="50%"><img src="media/bubbles.gif" alt="zy blows a bubble towards prune"><br>zy blows a bubble. Both of them stop to watch it drift by.</td>
 </tr>
 <tr>
-<td><img src="media/rhythm.gif" alt="Ripples spread under the two pets on the taskbar"><br><b>Type a few words</b><br>Set them on the taskbar. Watch the edge under zy.</td>
-<td><img src="media/clocks.gif" alt="A countdown above prune and a stopwatch above zy"><br><b>Two little clocks</b><br>Right-click prune to count down or zy to count up.</td>
+<td><img src="media/rhythm.gif" alt="Ripples spread under the two pets on the taskbar"><br>You tap the keys, zy pats the taskbar, and prune bobs along.</td>
+<td><img src="media/clocks.gif" alt="A countdown above prune and a stopwatch above zy"><br>prune counts down your five-minute break. zy times how long it actually lasts.</td>
 </tr>
 <tr>
-<td><img src="media/side-nest.gif" alt="The room turns in 3D as leaves tumble from the frame"><br><b>Behind the vine</b><br>Pull the ring at the screen edge. Drag a corner to turn their room.</td>
-<td><img src="media/dreams.gif" alt="prune and zy settle together into a pink cushion"><br><b>Room for two</b><br>They pick their own moments to play and to doze off.</td>
+<td><img src="media/side-nest.gif" alt="The room turns in 3D as leaves tumble from the frame"><br>Pull the ring on the vine to peek inside. Grab a corner to turn the room.</td>
+<td><img src="media/dreams.gif" alt="prune and zy settle together into a pink cushion"><br>There’s a perfectly good bed upstairs. They’ve decided to sleep on the desktop.</td>
 </tr>
 </table>
 
