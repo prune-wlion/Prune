@@ -1,4 +1,5 @@
 #include "mark_rail.h"
+#include "ui_strings.h"
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -412,7 +413,7 @@ struct RailPicker::State {
             fmt.SetAlignment(StringAlignmentCenter);fmt.SetLineAlignment(StringAlignmentCenter);
             fmt.SetFormatFlags(StringFormatFlagsNoWrap);
             SolidBrush fg(text);
-            g.DrawString(label,-1,&font,PointF(w*.5f+10,mid-.4f),&fmt,&fg);
+            g.DrawString(ui::caption(label,ui::language.english),-1,&font,PointF(w*.5f+10,mid-.4f),&fmt,&fg);
         });
     }
     void tick(double now){

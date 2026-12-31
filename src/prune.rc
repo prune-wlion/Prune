@@ -2,8 +2,8 @@
 1 RT_MANIFEST "src/prune.manifest"
 1 ICON "assets/Prune.ico"
 1 VERSIONINFO
-FILEVERSION 2,1,3,0
-PRODUCTVERSION 2,1,3,0
+FILEVERSION 2,1,4,0
+PRODUCTVERSION 2,1,4,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -12,11 +12,11 @@ BEGIN
         BLOCK "080404B0"
         BEGIN
             VALUE "FileDescription", "Prune · Living Desktop · 窗口内部探索"
-            VALUE "FileVersion", "2.1.3"
+            VALUE "FileVersion", "2.1.4"
             VALUE "InternalName", "Prune"
             VALUE "OriginalFilename", "Prune.exe"
             VALUE "ProductName", "Prune"
-            VALUE "ProductVersion", "2.1.3"
+            VALUE "ProductVersion", "2.1.4"
         END
     END
     BLOCK "VarFileInfo"

@@ -1,4 +1,5 @@
 #include "config.h"
+#include "ui_language.h"
 #include "startup.h"
 #include "motion.h"
 #include "gait_styles.h"
@@ -390,7 +391,10 @@ struct Pet : Actor {
         for(int i:{0,1}){
             auto& a=marks[i];auto& r=explore[i];auto& loc=i?zy.pos:pos;
             a.center={double(loc.x()),double(loc.y())};
-            a.reason=r.reason+" · 自救 "+std::to_string(r.saves)+"  避让 "+std::to_string(r.retreats)+
+            if(ui::language.english)
+                a.reason=terrain::englishReason(r.reason)+" · Saves "+std::to_string(r.saves)+"  Retreats "+std::to_string(r.retreats)+
+                    "  Replans "+std::to_string(r.replans)+"  New routes "+std::to_string(explore.agent[i].discoveries);
+            else a.reason=r.reason+" · 自救 "+std::to_string(r.saves)+"  避让 "+std::to_string(r.retreats)+
                 "  改道 "+std::to_string(r.replans)+"  新路 "+std::to_string(explore.agent[i].discoveries);
             if(r.grip.duration){a.catching=true;a.contact=r.grip.pin.point;}
             a.gravity=r.g;a.target=r.routing();a.goal=r.goal.point;
@@ -879,6 +883,7 @@ struct Pet : Actor {
         KillTimer(hwnd,saveTimer);
         cfg.x=pos.x();cfg.y=pos.y();
         cfg.friendX=zy.pos.x();cfg.friendY=zy.pos.y();
+        cfg.english=ui::language.english;
         saveFailed=!cfg.save();
     }
     void dirty() { SetTimer(hwnd,saveTimer,650,nullptr); }
@@ -903,7 +908,14 @@ struct Pet : Actor {
         }
         nextFrame=0;
     }
-    void notify(bool add) {
+    void syncLanguage(){
+        if(cfg.english==ui::language.english)return;
+        cfg.english=ui::language.english;
+        dirty();
+        if(tray)notify(true,true);
+        nextFrame=0;
+    }
+    void notify(bool add,bool refresh=false) {
         NOTIFYICONDATAW ni{};
         ni.cbSize=sizeof ni; ni.hWnd=hwnd; ni.uID=1;
         if (!add) {
@@ -914,7 +926,8 @@ struct Pet : Actor {
         }
         ni.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE|NIF_SHOWTIP;
         ni.hIcon=icon; ni.uCallbackMessage=trayEvent;
-        lstrcpynW(ni.szTip,L"Prune 和 zy  ·  右键打开菜单",128);
+        lstrcpynW(ni.szTip,cfg.english?L"prune and zy  ·  Right-click for settings":L"prune 和 zy  ·  右键打开菜单",128);
+        if(refresh){ni.uFlags=NIF_TIP|NIF_SHOWTIP;Shell_NotifyIconW(NIM_MODIFY,&ni);return;}
         tray=Shell_NotifyIconW(NIM_ADD,&ni)!=FALSE;
         if (tray) {
             ni.uVersion=NOTIFYICON_VERSION_4;
@@ -1337,6 +1350,7 @@ struct Pet : Actor {
         return due-seconds();
     }
     DWORD menuFrame() {
+        syncLanguage();
         if(!running||frameError) return INFINITE;
         try {
             double delay=frameDelay();
@@ -1517,6 +1531,7 @@ struct Pet : Actor {
                          r.changeTime<.095||std::abs(r.balance)>.055||r.interiorActing());
     }
     void update(double now) {
+        syncLanguage();
         if(show.preview>=0){lastFrame=now;nextFrame=now+.20;return;}
         float dt=std::clamp(float(now-lastFrame),0.f,.4f);
         lastFrame=now;
@@ -2177,7 +2192,7 @@ struct Pet : Actor {
     }
     void open(HINSTANCE instance) {
         lives=life::Life(verify?42u:unsigned(GetTickCount64())^GetCurrentProcessId());
-        cfg.load(verify);scan();gravity(cfg.gravity);
+        cfg.load(verify);ui::language.load(cfg.english);scan();gravity(cfg.gravity);
         pos.restore(cfg.x,cfg.y,cfg.dip,cfg.saved);
         if (cfg.friendSaved) zy.pos.restore(cfg.friendX,cfg.friendY,cfg.zyDip,true);
         else parkFriend();
@@ -2270,7 +2285,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
         catch (const std::exception& err) {
             if (IsWindow(app.hwnd)) DestroyWindow(app.hwnd);
             std::string details=err.what();
-            std::wstring message=L"Prune 无法显示，请检查 Windows 图形驱动。\n";
+            std::wstring message=ui::language.english?L"Check the Windows graphics driver. Prune could not start.\n":L"Prune 无法显示，请检查 Windows 图形驱动。\n";
             message.append(details.begin(),details.end());
             if (!verify) MessageBoxW(nullptr,message.c_str(),L"Prune",MB_OK|MB_ICONERROR);
             code=1;

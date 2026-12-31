@@ -23,15 +23,12 @@ def expect(p, z, plum, bean):
              f"{'zy' if pet is z else 'Prune'} at {dip} DIP / {h} px")
 
 
-def size_menu(pet, settings=False):
+def size_menu(pet):
     menu = Menu(pet)
     page(menu, 294)
-    if settings:
-        menu.click_at(115, 229)
-        page(menu, ui.OPTIONS_HEIGHT)
-        menu.click_at(135, ui.OPTIONS_SIZE_Y)
-    else:
-        menu.click_at(175, 21)
+    menu.click_at(115, 229)
+    page(menu, ui.OPTIONS_HEIGHT)
+    menu.click_at(135, ui.OPTIONS_SIZE_Y)
     page(menu, 395)
     box = menu.bounds()
     check(any(r.left <= box.left and r.top <= box.top and box.right <= r.right
@@ -66,7 +63,7 @@ def exercise(p, z):
     menu.click_at(39, 150)  # 64
     menu.dismissed()
     expect(p, z, 64, 33)
-    menu = size_menu(z, settings=True)
+    menu = size_menu(z)
     capture(menu, "size-zy.png")
     menu.click_at(189, 210)  # 220
     menu.dismissed()
@@ -75,7 +72,7 @@ def exercise(p, z):
     menu.click_at(39, 90)  # 32
     menu.dismissed()
     expect(p, z, 32, 220)
-    passed("Preset grid, independent minimum and maximum from header and settings")
+    passed("Preset grid, independent minimum and maximum from settings")
 
     menu = size_menu(z)
     drag(menu, 32, 90)
@@ -98,7 +95,7 @@ def exercise(p, z):
         page(menu, 395)
     menu.chars("132").key(ESC).dismissed()
     expect(p, z, 68, 91)
-    menu = size_menu(z, settings=True)
+    menu = size_menu(z)
     menu.key(BACK)
     page(menu, ui.OPTIONS_HEIGHT)
     capture(menu, "settings.png")

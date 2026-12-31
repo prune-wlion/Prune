@@ -19,6 +19,7 @@ struct BeatOptions {
 };
 struct Config {
     int x=0, y=0, dip=defaultSize, zyDip=defaultZySize, customMinutes=25;
+    bool english=false;
     bool saved=false, topmost=true, paused=false, pass=false, follow=true;
     bool gravity=true,orb=true;
     bool friendVisible=true,roam=true,spin=true;

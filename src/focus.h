@@ -1,5 +1,6 @@
 #pragma once
 #include "capture.h"
+#include "ui_language.h"
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
@@ -54,7 +55,7 @@ public:
         return false;
     }
     std::wstring label(double now) const {
-        if(state_==3) return rest()?L"休息结束":L"专注完成";
+        if(state_==3) return ui::Caption{}.en()?(rest()?L"Break over":L"Done"):rest()?L"休息结束":L"专注完成";
         int s=left(now);
         wchar_t text[32];
         std::swprintf(text,32,L"%02d:%02d",s/60,s%60);
@@ -117,6 +118,7 @@ struct Dial {
     int hot=0,pressed=0;
     unsigned round=1;
     bool stopwatch=false;
+    ui::Caption captions;
 };
 std::vector<uint32_t> drawFocus(int w,int h,const Dial& value,float time,float unfold);
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "side_nest.h"
+#include "ui_language.h"
 #include "menu_motion.h"
 
 namespace prune::world {
@@ -7,8 +8,8 @@ namespace prune::world {
 // can run at reduced resolution without ever downsampling a menu glyph.
 struct NestMenu {
     enum Target { Outside=-1,Paper,Configure,Stow,Close,Smaller,Larger,
-                  Never,Sometimes,Often,Frequent,Power,Normal,Fine,Full,Count };
-    static constexpr float smallW=172,smallH=94,panelW=326,panelH=260;
+                  Never,Sometimes,Often,Frequent,Power,Normal,Fine,Full,Language,Count };
+    static constexpr float smallW=238,smallH=94,panelW=326,panelH=260;
     static constexpr float start=116,span=190,row0=86,pitch=47;
     struct Layout {
         float scale,x,y;
@@ -19,6 +20,7 @@ struct NestMenu {
     mutable bool stale=true,cachedNight=false,cachedLeft=false;
     mutable int cachedWidth=0;
     mutable float cachedScale=0;
+    ui::Caption captions;
     menus::Reveal reveal;
     menus::Track freq,quality,fullscreen,size;
     menus::Track anchorX,anchorY;
@@ -29,7 +31,7 @@ struct NestMenu {
     bool moving()const{
         if(size.t<1||reveal.motion(shown))return true;
         if(!shown)return false;
-        if(anchorX.t<1||anchorY.t<1||expand!=(options?1:0)||freq.t<1||quality.t<1||fullscreen.t<1)return true;
+        if(captions.moving()||anchorX.t<1||anchorY.t<1||expand!=(options?1:0)||freq.t<1||quality.t<1||fullscreen.t<1)return true;
         for(int i=1;i<Count;++i)
             if(hover[i]!=float(i==hot)||weight[i]!=float(i==hot&&i==down))return true;
         return false;
@@ -51,6 +53,7 @@ struct NestMenu {
         anchorX.set(x/W,reveal.phase==0);
         anchorY.set(y/H,reveal.phase==0);
         if(reveal.phase==0){
+            captions={};contentsDirty=true;
             expand=0;
             values(o,true);
         }
@@ -63,6 +66,7 @@ struct NestMenu {
         dt=std::clamp(dt,0.f,.032f);
         reveal.advance(shown,dt);
         if(shown){
+            if(captions.advance())stale=contentsDirty=true;
             anchorX.advance(dt);anchorY.advance(dt);
             if(expand!=(options?1:0))stale=true;
             expand=menus::step(expand,options,dt,.242f,.192f);
@@ -91,6 +95,7 @@ struct NestMenu {
         float x=u*n.scale/l.scale-(options?l.cx:l.x);
         float y=v*n.scale/l.scale-(options?l.cy:l.y);
         if(x<0||y<0||x>=(options?panelW:smallW)||y>=(options?panelH:smallH))return Outside;
+        if(options?(x>=190&&x<270&&y>=14&&y<46):(x>=151&&x<229&&y>=11&&y<42))return Language;
         if(!options){
             if(x<5||x>=smallW-5||y<5||y>=smallH-5)return Paper;
             return y<smallH*.5f?Configure:Stow;

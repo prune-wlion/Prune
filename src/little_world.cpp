@@ -367,6 +367,7 @@ void Engine::settings(int action){
         if(action==M::Stow)n.set(0);
         return;
     }
+    if(action==M::Language){ui::language.toggle();n.dirty=true;return;}
     if(action==M::Configure){setPage(Options);return;}
     if(action==M::Smaller||action==M::Larger){
         o.width=std::clamp(o.width+(action==M::Smaller?-32:32),320,600);

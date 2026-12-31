@@ -1,4 +1,6 @@
 #include "menu.h"
+#include "ui_strings.h"
+#include "language_switch.h"
 #include "menu_motion.h"
 #include "side_nest.h"
 #include "model.h"
@@ -55,7 +57,7 @@ enum Command {
     ShowTerrain=-56, ResetMovement=-57, PreviousList=-58, NextList=-59,
     InteriorWindows=-60, RevokeInterior=-61, AutoInterior=-62, ContrastEdges=-63,
     TerrainFlagBase=-70, TerrainTrackBase=-80, ExcludeBase=-90,
-    DrawRailBase=-100, ClearRailsBase=-110
+    DrawRailBase=-100, ClearRailsBase=-110, Language=-120
 };
 enum Icon { None, Watch, Pair, Spark, Hand, Pin, Bars, Play, Power,
             Gaze, Swirl, Crosshair, Sliders, Drop, ResetArrow,
@@ -143,6 +145,7 @@ void rounded(GraphicsPath& path, Box b, float radius) {
 // on the current Windows icon font, language pack, or emoji renderer.
 struct Art {
     Graphics& g;
+    ui::Caption captions;
     void tile(Box b,float r,Ink ink) {
         GraphicsPath path; rounded(path,b,r);
         SolidBrush brush(ink);g.FillPath(&brush,&path);
@@ -160,22 +163,23 @@ struct Art {
     }
     void text(const std::wstring& s,float x,float y,float size,Ink ink,
               StringAlignment align=StringAlignmentNear,bool bold=false,bool latin=false) {
+        latin|=captions.en();
         Font font(latin?(bold?L"Segoe UI Semibold":L"Segoe UI"):L"Microsoft YaHei UI",
                   size,bold&&!latin?FontStyleBold:FontStyleRegular,UnitPixel);
         StringFormat fmt(StringFormat::GenericTypographic());
         fmt.SetAlignment(align);fmt.SetLineAlignment(StringAlignmentCenter);
         fmt.SetFormatFlags(StringFormatFlagsNoWrap);
-        SolidBrush brush(ink);
-        g.DrawString(s.c_str(),-1,&font,PointF(x,menus::baseline(g,font,y)),&fmt,&brush);
+        SolidBrush brush(captions.tint(ink));
+        g.DrawString(ui::caption(s,captions.en()),-1,&font,PointF(x,menus::baseline(g,font,y)),&fmt,&brush);
     }
-    void clipped(const std::wstring& s,Box bounds,float size,Ink ink) {
+    void clipped(const std::wstring& s,Box bounds,float size,Ink ink,bool appName=false) {
         Font font(L"Microsoft YaHei UI",size,FontStyleRegular,UnitPixel);
         StringFormat fmt(StringFormat::GenericTypographic());
         fmt.SetLineAlignment(StringAlignmentCenter);
         fmt.SetFormatFlags(StringFormatFlagsNoWrap);
         fmt.SetTrimming(StringTrimmingEllipsisPath);
-        SolidBrush brush(ink);
-        g.DrawString(s.c_str(),-1,&font,bounds,&fmt,&brush);
+        SolidBrush brush(captions.tint(ink));
+        g.DrawString(appName?s.c_str():ui::caption(s,captions.en()),-1,&font,bounds,&fmt,&brush);
     }
     void logo(bool zy) {
         if (zy) {
@@ -342,6 +346,8 @@ struct Popup {
     } output;
     menus::Image ink,leaving;
     menus::Reveal reveal;
+    ui::Caption captions;
+    float languageHover=0,languagePress=0;
     float slide=1,sourceHeight=0,direction=1,pivotX=0,pivotY=0;
     bool closing=false,damaged=true,region=false;
     double lastFrame=0;
@@ -416,9 +422,9 @@ struct Popup {
                         else if(kinds){
                             label.clear();
                             auto add=[&](const wchar_t* name){if(!label.empty())label+=L" · ";label+=name;};
-                            if(kinds&terrain::Rail)add(L"上沿");
-                            if(kinds&(terrain::West|terrain::East))add(L"侧边");
-                            if(kinds&terrain::Lip)add(L"下沿");
+                            if(kinds&terrain::Rail)add(ui::language.english?L"Top":L"上沿");
+                            if(kinds&(terrain::West|terrain::East))add(ui::language.english?L"Side":L"侧边");
+                            if(kinds&terrain::Lip)add(ui::language.english?L"Base":L"下沿");
                         }
                         break;
                     default:break;
@@ -474,7 +480,7 @@ struct Popup {
             } else {
                 const auto& w=desktop.snapshot.windows[start+i];
                 const auto& r=w.rect;
-                item.name=std::to_wstring(start+i+1)+L".  "+(w.app.empty()?L"未知应用":w.app);
+                item.name=std::to_wstring(start+i+1)+L".  "+(w.app.empty()?(ui::language.english?L"Unknown app":L"未知应用"):w.app);
                 item.hint=std::to_wstring(r.left)+L", "+std::to_wstring(r.top)+L"   ·   "+
                           std::to_wstring(r.width())+L" × "+std::to_wstring(r.height());
                 auto found=apps.find(w.app);
@@ -486,8 +492,8 @@ struct Popup {
                     if(!lstrcmpiW(w.app.c_str(),L"Code.exe"))item.name=L"VS Code";
                     if(!lstrcmpiW(w.app.c_str(),L"msedge.exe"))item.name=L"Microsoft Edge";
                     if(!lstrcmpiW(w.app.c_str(),L"chrome.exe"))item.name=L"Chrome";
-                    if(w.app.empty())item.name=L"未知应用";
-                    if(!inherited)item.hint=L"窗口 "+std::to_wstring(start+i+1)+L"    "+std::to_wstring(r.width())+L" × "+std::to_wstring(r.height());
+                    if(w.app.empty())item.name=(ui::language.english?L"Unknown app":L"未知应用");
+                    if(!inherited)item.hint=(ui::language.english?L"Window ":L"窗口 ")+std::to_wstring(start+i+1)+L"    "+std::to_wstring(r.width())+L" × "+std::to_wstring(r.height());
                     if(!inherited&&excluded)item.hint=L"已排除此窗口";
                     else if(w.app.empty())item.hint=L"无法确认应用";
                     item.enabled=!inherited&&!excluded&&!w.app.empty();
@@ -536,7 +542,7 @@ struct Popup {
         auto divider=[&] { lines.push_back(y+5);y+=10; };
         switch(page) {
         case 0:
-            title=little?L"zy":L"Prune";
+            title=little?L"zy":L"prune";
             if(cfg.pass)add(Pass,Hand,L"恢复鼠标交互");
             if(little) add(Timer,Chrono,watch.state()==2?L"计时已暂停":L"计时");
             else add(Timer,Watch,timer.active()?(timer.state()==2?L"计时已暂停":
@@ -551,7 +557,7 @@ struct Popup {
             divider();
             if(saveFailed)add(0,None,L"设置保存失败，请检查目录",Row,false,L"",false);
             add(Quit,Power,L"退出 Prune");
-            button(Sizes,Box(129,8,88,27),Head,L"大小  "+std::to_wstring(currentSize()));
+            button(Language,Box(137,8,80,27),Head);
             break;
         case BeatPage:
             title=L"敲击互动";
@@ -589,7 +595,7 @@ struct Popup {
             add(Pass,Hand,L"鼠标穿透",Switch,cfg.pass,tray?L"托盘恢复":L"托盘不可用",tray);
             divider();
             add(Center,Crosshair,L"移到屏幕中央");
-            add(Sizes,Sliders,little?L"zy 的大小":L"Prune 的大小",Row,false,std::to_wstring(currentSize()));
+            add(Sizes,Sliders,little?L"zy 的大小":L"prune 的大小",Row,false,std::to_wstring(currentSize()));
             add(Login,Sunrise,L"开机自启动",Switch,startupEnabled(verify));
             add(TerrainPage,Hills,L"桌面探索",Row,false,exploration.enabled?L"开启":L"关闭");
             divider();
@@ -632,7 +638,7 @@ struct Popup {
             break;
         case ExcludeApps:case ExcludeWindows:case InteriorWindows:composeList(y);break;
         case Sizes: {
-            title=little?L"zy 的大小":L"Prune 的大小";
+            title=little?L"zy 的大小":L"prune 的大小";
             y+=29;
             for(int i=0;i<int(std::size(presets));++i) {
                 button(sizeBase()+presets[i],Box(16+50.f*(i%4),y,46,25),Preset,std::to_wstring(presets[i]));
@@ -647,7 +653,7 @@ struct Popup {
             y+=39;
             button(SizeTrack,Box(8,y,width-16,32),Slider);
             y+=38;
-            button(RestoreSize,Box(16,y,84,33),Secondary,L"默认 "+std::to_wstring(originalSize()));
+            button(RestoreSize,Box(16,y,84,33),Secondary,(ui::language.english?L"Reset ":L"默认 ")+std::to_wstring(originalSize()));
             button(Start,Box(108,y,104,33),Primary,L"应用大小");
             y+=40;
             break;
@@ -812,15 +818,17 @@ struct Popup {
             return;
         }
         if(item.type==Head) {
-            if(over||id==Sizes) art.tile(b,7,over?hover:theme.header);
+            if(id==Language){
+                menus::languageSwitch(art.g,b.X,b.Y,b.Width,b.Height,captions.position,
+                    menus::ease(languageHover),menus::ease(languagePress),
+                    theme.header,theme.accent,theme.text,theme.onAccent);
+                return;
+            }
+            if(over)art.tile(b,7,hover);
             if(id==Back) art.icon(Arrow,x,y,theme.text);
             else if(id==Close) {
                 art.line(x-3.6f,y-3.6f,x+3.6f,y+3.6f,theme.muted,1.35f);
                 art.line(x+3.6f,y-3.6f,x-3.6f,y+3.6f,theme.muted,1.35f);
-            } else {
-                art.text(item.name,b.X+11,y,12,fg);
-                art.line(b.GetRight()-20,y-2,b.GetRight()-16,y+2,theme.muted,1.2f);
-                art.line(b.GetRight()-16,y+2,b.GetRight()-12,y-2,theme.muted,1.2f);
             }
             return;
         }
@@ -862,23 +870,23 @@ struct Popup {
                 locator(art,slot,y+10*(1-t),item.enabled?ink:theme.off);
                 const float held=(state.rails?57.f:36.f)+(state.automatic?31.f:0.f);
                 if(t>0&&desktop.interiorFound) {
-                    auto label=state.rails?L"手绘 "+std::to_wstring(state.rails)+L"/6":
-                        state.found?std::to_wstring(state.found)+L" 处":
+                    auto label=state.rails?(captions.en()?L"Drawn ":L"手绘 ")+std::to_wstring(state.rails)+L"/6":
+                        state.found?std::to_wstring(state.found)+(captions.en()?L" total":L" 处"):
                         state.status==terrain::Survey::Checking?L"···":L"—";
-                    if(state.automatic)label=state.found||state.rails?L"自动 · "+label:L"自动";
+                    if(state.automatic)label=state.found||state.rails?(captions.en()?L"Auto · ":L"自动 · ")+label:L"自动";
                     auto tint=menus::lerp32(over?hover:theme.surface,ink,unsigned(t*256));
                     art.text(label,178,y+3-3*t,10.5f,tint,StringAlignmentFar);
                 }
-                art.clipped(item.name,Box(48,b.Y+3*(1-t),134-t*held,b.Height),12.7f,fg);
+                art.clipped(item.name,Box(48,b.Y+3*(1-t),134-t*held,b.Height),12.7f,fg,true);
                 const auto k=state.caption.value();
                 const float left=48-32*t,top=b.Y+27+3*t;
                 if(k<.5f)art.clipped(state.previous,Box(left,top-5*k,164-66*t,20),10.85f,
                     menus::lerp32(theme.muted,theme.surface,unsigned(512*k)));
                 else art.clipped(state.current,Box(left,top+5*(1-k),164-66*t,20),10.85f,
                     menus::lerp32(theme.surface,theme.muted,unsigned(512*(k-.5f))));
-            } else if(item.hint.empty())art.clipped(item.name,Box(17,b.Y,161,b.Height),12.9f,fg);
+            } else if(item.hint.empty())art.clipped(item.name,Box(17,b.Y,161,b.Height),12.9f,fg,true);
             else {
-                art.clipped(item.name,Box(17,b.Y+2,161,21),12.7f,fg);
+                art.clipped(item.name,Box(17,b.Y+2,161,21),12.7f,fg,true);
                 art.clipped(item.hint,Box(17,b.Y+22,161,19),11.3f,theme.muted);
             }
         } else art.text(item.name,item.icon==None?19:44,y,13.3f,fg);
@@ -919,7 +927,7 @@ struct Popup {
             g.ScaleTransform(scale,scale);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-            Art art{g};
+            Art art{g,captions};
             if(!page) art.logo(little);
             art.text(title,43,21.5f,page?14.f:16.f,theme.text,StringAlignmentNear,true,!page);
             for(float y:lines) art.line(16,y,width-16,y,theme.rule,.8f);
@@ -956,7 +964,7 @@ struct Popup {
                     !exploration.enabled?L"探索已关闭，保留各项设置":
                     !cfg.gravity?L"探索需要开启「重力与反弹」":
                     exploration.autonomous&&!cfg.roam?L"自主探索还需开启「自主玩耍」":
-                    L"Prune 和 zy 共用这些设置";
+                    L"prune 和 zy 共用这些设置";
                 art.text(hint,width*.5f,height-21,11.5f,reset?theme.accent:theme.muted,StringAlignmentCenter);
             }
             if(listMenu(page)) {
@@ -981,7 +989,7 @@ struct Popup {
                         art.line(128,y,139,y,tint(little?0xff9653a0:0xffeabaff),2.4f);
                         art.text(L"攀爬或悬挂",144,y,11.3f,tint(theme.text));
                     }
-                    art.text(L"已开启 "+std::to_wstring(grantsTotal)+L" 个窗口",16,height-25.5f,12,
+                    art.text(captions.en()?L"Active "+std::to_wstring(grantsTotal):L"已开启 "+std::to_wstring(grantsTotal)+L" 个窗口",16,height-25.5f,12,
                              grantsTotal?theme.accent:theme.muted);
                 } else art.text(page==ExcludeApps?L"开启后排除该应用的所有窗口":L"按前后顺序排列，窗口关闭即失效",
                                 16,60,11.5f,theme.muted);
@@ -993,7 +1001,9 @@ struct Popup {
         }
         damaged=false;
     }
+    bool overLanguage()const{return hot==Language||key==Language;}
     bool moving() const {
+        if(captions.moving()||languageHover!=float(overLanguage())||languagePress!=float(pressed==Language))return true;
         if(page==InteriorWindows&&(autoToggle.t<1||contrastToggle.t<1||legend.t<1))return true;
         if(page==InteriorWindows)for(const auto& grant:grants)
             if(grant.toggle.t<1||grant.discovery.t<1||grant.caption.t<1||grant.marked.t<1)return true;
@@ -1063,6 +1073,12 @@ struct Popup {
         const float dt=float(std::clamp(stamp-lastFrame,0.,.032));
         if(!damaged&&(!moving()||dt<.006f))return;
         lastFrame=stamp;
+        damaged|=captions.advance();
+        if(languageHover!=float(overLanguage())||languagePress!=float(pressed==Language)){
+            languageHover=menus::step(languageHover,overLanguage(),dt,.105f,.15f);
+            languagePress=menus::step(languagePress,pressed==Language,dt,.055f,.13f);
+            damaged=true;
+        }
         if(page==InteriorWindows){
             damaged|=autoToggle.advance(dt);
             damaged|=contrastToggle.advance(dt);
@@ -1259,6 +1275,7 @@ struct Popup {
         } else adjust(pressed,n);
     }
     void activate(int id) {
+        if(id==Language){ui::language.toggle();redraw();return;}
         if(page==InteriorWindows&&(drawRailTool(id)||clearRailTool(id))){
             if(slide<1||reveal.phase<1)return;
             const bool draw=drawRailTool(id);

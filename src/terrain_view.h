@@ -4,6 +4,7 @@
 #include <array>
 
 namespace prune::terrain {
+std::string englishReason(const std::string& reason);
 struct Marker {
     Point center,goal;
     std::vector<Step> path;

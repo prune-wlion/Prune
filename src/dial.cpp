@@ -23,12 +23,17 @@ struct Art {
     float intro;
     float frac() const {return sat(d.fraction)*intro;}
     const wchar_t* label() const {
+        if(d.captions.en())return d.state==3?L"Done":d.state==2?L"Pause":d.rest?L"Rest":L"Focus";
         return d.state==3?L"完成":d.state==2?L"暂停":d.rest?L"休息":L"专注";
     }
     std::wstring num() const {
         return d.round<10?L"0"+std::to_wstring(d.round):std::to_wstring(d.round);
     }
     void text(const std::wstring& t,float x,float y,float em,Ink ink,bool cn=false,bool bold=false){
+        if(cn){
+            ink=d.captions.tint(ink);
+            if(d.captions.en()){cn=false;em*=.90f;bold=false;}
+        }
         if(!(ink>>24))return;
         StringFormat fmt(StringFormat::GenericTypographic());
         FontFamily family(cn?L"Microsoft YaHei UI":L"Segoe UI Semibold");
@@ -423,7 +428,7 @@ struct Art {
             text(label(),38,20,10.8f,accent,true,true);
             clock(71.4f,20,15.45f,ivory);
             if(reveal>0){
-                if(!rest)text(L"第 "+std::to_wstring(d.round)+L" 轮",145,20,10.2f,fade(ivory,reveal),true);
+                if(!rest)text(d.captions.en()?L"Round "+std::to_wstring(d.round):L"第 "+std::to_wstring(d.round)+L" 轮",145,20,10.2f,fade(ivory,reveal),true);
                 text(std::to_wstring(int(100*d.fraction))+L"%",187,20,11.5f,fade(0xffffdfc8,reveal));
                 line(205,14,205,26,fade(0x5affdfdd,reveal));
             }

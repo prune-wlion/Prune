@@ -1,4 +1,6 @@
 #include "nest_menu.h"
+#include "ui_strings.h"
+#include "language_switch.h"
 
 namespace prune::world {
 namespace {
@@ -32,15 +34,16 @@ struct Art {
     float push(int id)const{return ease(ui.weight[id]);}
     Ink fill(Ink base,int id)const{return blend(blend(base,c.wash,hover(id)),c.press,push(id));}
     void label(const std::wstring& t,float x,float y,float size,Ink color,bool bold=false,bool center=false,bool number=false){
-        Font font(number?L"Segoe UI Semibold":L"Microsoft YaHei UI",size,
-                  bold&&!number?FontStyleBold:FontStyleRegular,UnitPixel);
+        bool en=ui.captions.en();
+        Font font(en&&!bold&&!number&&!en?L"Segoe UI":en||number?L"Segoe UI Semibold":L"Microsoft YaHei UI",size,
+                  bold&&!number&&!en?FontStyleBold:FontStyleRegular,UnitPixel);
         StringFormat fmt(StringFormat::GenericTypographic());
         fmt.SetAlignment(center?StringAlignmentCenter:StringAlignmentNear);
         fmt.SetLineAlignment(StringAlignmentCenter);
         fmt.SetFormatFlags(StringFormatFlagsNoWrap);
-        SolidBrush brush(color);
+        SolidBrush brush(ui.captions.tint(color));
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-        g.DrawString(t.c_str(),-1,&font,PointF(x,menus::baseline(g,font,y)),&fmt,&brush);
+        g.DrawString(prune::ui::caption(t,en),-1,&font,PointF(x,menus::baseline(g,font,y)),&fmt,&brush);
     }
     // The little sprout and rounded doorway echo the vine on the room.
     void home(float x,float y,float k){
@@ -69,6 +72,8 @@ struct Art {
     // The house and title never dissolve or double up. They travel with
     // the top-left corner while the second action yields to preferences.
     void heading(float t){
+        menus::languageSwitch(g,mix(153,190,t),mix(13.5f,16.5f,t),mix(74,80,t),27,
+            ui.captions.position,hover(M::Language),push(M::Language),c.well,c.active,c.sub,c.on);
         float dy=(1-t)*push(M::Configure);
         home(mix(27,33,t),mix(27.2f,31,t)+dy,mix(1,1.22f,t));
         if(t>0){
@@ -91,7 +96,7 @@ struct Art {
                 dock(27,y);label(L"收起小屋",48,y,14.5f,c.ink);
             }
             if(first){
-                float x=148+1.6f*hover(i);
+                float x=132+1.6f*hover(i);
                 line(g,x-2,y-4,x+2,y,1.5f,c.sub);
                 line(g,x-2,y+4,x+2,y,1.5f,c.sub);
             }

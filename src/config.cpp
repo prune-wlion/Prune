@@ -108,6 +108,7 @@ void Config::loadFile(const std::wstring& filename,bool verify) {
         if (!std::strcmp(k,"size")&&n>=minSize&&n<=maxSize) dip=n;
         if (!std::strcmp(k,"zysize")&&n>=minSize&&n<=maxSize) {zyDip=n;hasZySize=true;}
         if (!std::strcmp(k,"topmost")) topmost=n!=0;
+        if (!std::strcmp(k,"english")) english=n==1;
         if (!std::strcmp(k,"paused")) paused=n!=0;
         if (!std::strcmp(k,"passthrough")) pass=n!=0;
         if (!std::strcmp(k,"follow")) follow=n!=0;
@@ -140,6 +141,7 @@ bool Config::save() const {
           "paused=%d\r\npassthrough=%d\r\nfollow=%d\r\ngravity=%d\r\norb=%d\r\n"
           "zy=%d\r\nroam=%d\r\nspin=%d\r\nmx=%d\r\nmy=%d\r\nminutes=%d\r\n",
           x,y,dip,zyDip,topmost,paused,pass,follow,gravity,orb,friendVisible,roam,spin,friendX,friendY,customMinutes)>0;
+    if(std::fprintf(f,"english=%d\r\n",int(english))<0)ok=false;
     for(const auto& field:beatFlags)
         if(std::fprintf(f,"%s=%d\r\n",field.key,int(beat.*field.member))<0) ok=false;
     for(const auto& field:beatValues)
