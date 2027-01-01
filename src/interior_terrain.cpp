@@ -470,33 +470,143 @@ void restoreExtent(Track& t,const Track& old){
     }
 }
 
+// A rider can hide the only distinctive bands in a whole column. Accept
+// the offset of two identified cards in that column, or of two neighbours
+// in the adjacent column of the same grid. Require the other row to have
+// a matching measurement on *both* sides of the gutter. Distant sidebars
+// and independently moving columns must never cast a deciding vote.
+int columnShift(std::size_t rider,const std::vector<Track>& previous,const std::vector<Track>& next,
+                const std::vector<Translation>& observed,const std::vector<Translation>& candidates,
+                const std::array<bool,InteriorTracks::capacity>& follows,double scale){
+    if(observed.size()<2)return 0;
+    const auto& old=previous[rider];
+    const Box a=shift(old.bounds,0,old.gapDy);
+    const double tol=2*scale;
+    auto aligned=[&](Box p,Box q){
+        return std::max(std::abs(p.left-q.left),std::abs(p.right-q.right))<=tol;
+    };
+    auto level=[&](Box p,Box q){
+        return std::max(std::abs(p.top-q.top),std::abs(p.bottom-q.bottom))<=tol;
+    };
+    auto adjacent=[&](Box p,Box q){
+        const int gutter=std::max(p.left-q.right,q.left-p.right);
+        return std::abs(p.width()-q.width())<=tol&&gutter>=0&&gutter<=p.width()/2;
+    };
+    // Two independent panes can have identically spaced rows. If every
+    // box on this side has stayed put, evidence across the gutter alone
+    // cannot justify taking a stationary rider along with the other pane.
+    auto here=[&](const Track& t){
+        return t.supplemental&&t.type==Interior::Card&&aligned(a,t.bounds);
+    };
+    auto stationary=std::count_if(candidates.begin(),candidates.end(),[&](const auto& d){
+        return !d.distance()&&here(previous[d.from]);
+    });
+    const bool changed=stationary!=std::count_if(previous.begin(),previous.end(),here)||
+                       stationary!=std::count_if(next.begin(),next.end(),here);
+    // The same peer can be checked against several other rows. Resolve
+    // its opposite tile just once, even in a full 200-structure frame.
+    std::array<signed char,InteriorTracks::capacity> pairs{};
+    auto paired=[&](const Translation& peer){
+        auto& result=pairs[peer.from];
+        if(result)return result>0;
+        const auto other=previous[peer.from].bounds;
+        const bool found=std::any_of(candidates.begin(),candidates.end(),[&](const auto& d){
+            if(d.from==rider||d.dx||follows[d.from]||next[d.to].token||std::abs(d.dy-peer.dy)>tol)return false;
+            const auto& tile=previous[d.from];
+            // A newly entered tile can corroborate geometry on its second
+            // exposure. A provisional hold or a missing edge never can.
+            return !tile.missingSince&&!tile.edgeOnly&&(!tile.holdOnly||tile.token)&&
+                   here(tile)&&level(other,tile.bounds);
+        });
+        result=found?1:-1;
+        return found;
+    };
+    int dy=0;
+    for(const auto& row:observed){
+        const auto& neighbour=previous[row.from];
+        const auto b=neighbour.bounds;
+        const bool column=aligned(a,b);
+        const bool together=old.dy&&neighbour.dy&&!old.dx&&(old.dy<0)==(neighbour.dy<0)&&
+                            std::abs(old.dy-neighbour.dy)<=tol;
+        if(!column&&((!changed&&(!together||std::abs(old.dy)<=tol))||!adjacent(a,b)))continue;
+        for(const auto& peer:observed){
+            if(peer.from==row.from)continue;
+            const auto c=previous[peer.from].bounds;
+            const bool parallel=aligned(b,c);
+            // One missing neighbour in a three-column grid can leave a
+            // staggered pair. Require a shared motion history and an
+            // independent measured pair across the first gutter.
+            if(!parallel&&(column||!together||!changed||!adjacent(b,c)||
+                          !level(a,c)||level(a,b)||!paired(row)))continue;
+            if(std::abs(row.dy-peer.dy)>tol)return 0;
+            if(!column&&parallel){
+                // With the neighbouring tile itself hidden, require two
+                // pairs bracketing this row. At a viewport boundary both
+                // pairs can be on one side if they also moved with the
+                // rider in the previous sample.
+                if(!level(a,b)){
+                    const bool bracket=b.bottom<=a.top&&c.top>=a.bottom;
+                    const bool shared=together&&std::abs(previous[peer.from].dy-old.dy)<=tol;
+                    if(!changed||(!bracket&&!shared)||!paired(row))continue;
+                }
+                if(!paired(peer))continue;
+            }
+            if(dy&&std::abs(dy-row.dy)>tol)return 0;
+            dy=row.dy;
+        }
+    }
+    return dy;
+}
+using Shifts=std::array<int,InteriorTracks::capacity>;
+bool roomForCard(const std::vector<Track>& next){
+    return std::count_if(next.begin(),next.end(),[](const Track& t){
+        return t.supplemental&&t.type==Interior::Card;
+    })<int(visualCardLimit);
+}
+bool foreignCover(const InteriorFrame& f,Box box){
+    const Box screen=shift(box,f.client.left,f.client.top);
+    return std::any_of(f.covers.begin(),f.covers.end(),[&](Box b){return touches(b,screen);});
+}
+
 // If a passing overlay spoils the rectangle test for one sweep, an actual
 // line in that sweep can still prove the occupied card edge. Never predict
 // a contact from velocity alone or use a line shared by two possible cards.
-void recoverEdges(const std::vector<Track>& previous,std::vector<Track>& next,double scale){
+void recoverEdges(const std::vector<Track>& previous,std::vector<Track>& next,double scale,
+                  const InteriorFrame& f,const Shifts& shifts){
     struct Edge {std::size_t from,to;unsigned side;int dy;};
     std::vector<Edge> edges;
     for(std::size_t i=0;i<previous.size();++i){
         const auto& old=previous[i];
-        if(old.type!=Interior::Card||!old.supplemental||!old.token||!old.dy||
+        if(old.type!=Interior::Card||!old.supplemental||!old.token||old.missingSince||
            old.dx||old.edgeOnly||!old.masks.empty())continue;
         if(std::any_of(next.begin(),next.end(),[&](const Track& n){return n.token==old.token;}))continue;
         const Box a=old.bounds;
+        auto pin=std::find_if(f.watch.slots.begin(),f.watch.slots.end(),[&](const auto& p){
+            return p.token==old.token&&p.located&&!p.seam&&!difference(p.box,a);
+        });
+        const bool located=pin!=f.watch.slots.end();
+        const int verified=located?pin->dy:shifts[i];
+        if(!located&&!verified&&!old.dy)continue;
         for(std::size_t j=0;j<next.size();++j){
             const auto& line=next[j];
             if(line.token||!line.supplemental||line.kind!=InteriorKind::Seam||
                !(line.edges&Rail)||!line.masks.empty())continue;
             const Box b=line.bounds;
-            if(std::max(std::abs(a.left-b.left),std::abs(a.right-b.right))>22*scale)continue;
+            if(std::max(std::abs(a.left-b.left),std::abs(a.right-b.right))>22*scale||
+               foreignCover(f,b))continue;
             for(unsigned side:{Rail,Lip}){
                 if(!(old.edges&side))continue;
                 const int dy=side==Rail?b.top-a.top:b.bottom-a.bottom;
-                if(dy*old.dy<0||std::abs(dy)>96*scale||std::abs(dy-old.dy)>40*scale)continue;
+                if(std::abs(dy)>96*scale)continue;
+                if(located||verified){
+                    if(side!=Rail||std::abs(dy-verified)>2*scale)continue;
+                }else if(dy*old.dy<0||std::abs(dy-old.dy)>40*scale)continue;
                 edges.push_back({i,j,side,dy});
             }
         }
     }
     for(const auto& e:edges){
+        if(!roomForCard(next))break;
         if(std::count_if(edges.begin(),edges.end(),[&](const Edge& m){return m.from==e.from||m.to==e.to;})!=1)
             continue;
         const auto& old=previous[e.from];
@@ -511,7 +621,9 @@ void recoverEdges(const std::vector<Track>& previous,std::vector<Track>& next,do
 }
 
 void match(const std::vector<Track>& previous,std::vector<Track>& next,Box from,Box to,
-           double scale,std::uint64_t& serial,bool motionOnly,bool reuseMotion,const FootWatch& watch){
+           double scale,std::uint64_t& serial,bool motionOnly,bool reuseMotion,const InteriorFrame& f,
+           Shifts& shifts){
+    const auto& watch=f.watch;
     constexpr auto capacity=InteriorTracks::capacity;
     std::array<bool,capacity> fixedOld{},fixedNew{};
     std::vector<Translation> candidates;
@@ -525,7 +637,7 @@ void match(const std::vector<Track>& previous,std::vector<Track>& next,Box from,
             auto edge=std::find_if(previous.begin(),previous.end(),[&](const Track& old){
                 return old.edgeOnly&&old.slot==t.slot;
             });
-            if(edge!=previous.end()){t=*edge;continue;}
+            if(edge!=previous.end()&&roomForCard(next)){t=*edge;continue;}
         }
         if(!mobile(t)||(!motionOnly&&t.kind==InteriorKind::Seam&&!t.holdOnly)){
             const auto* old=nearest(t,previous);
@@ -540,6 +652,8 @@ void match(const std::vector<Track>& previous,std::vector<Track>& next,Box from,
         }
         if(!sameSize)continue;
         for(std::size_t i=0;i<previous.size();++i){
+            const auto gap=previous[i].missingSince;
+            if(gap&&(f.sampledMs<gap||f.sampledMs-gap>=90))continue;
             Translation d{i,j};
             if(!translation(previous[i],t,scale,d))continue;
             candidates.push_back(d);
@@ -598,6 +712,27 @@ void match(const std::vector<Track>& previous,std::vector<Track>& next,Box from,
         if(d->dy)observed.push_back(*d);
         auto& old=previous[d->from];auto& now=next[d->to];
         now.token=old.token;now.dx=reuseMotion?old.dx:d->dx;now.dy=reuseMotion?old.dy:d->dy;
+    }
+    // A full-row scroll may leave a look-alike at exactly the old Y.
+    // Check the two watched contacts before locking stationary candidates.
+    if(!reuseMotion&&sameSize)for(const auto& pin:watch.slots){
+        if(!pin.token||pin.seam||pin.located)continue;
+        auto was=std::find_if(previous.begin(),previous.end(),[&](const Track& a){
+            return a.token==pin.token&&a.supplemental&&a.type==Interior::Card&&
+                   !a.clipped&&!a.edgeOnly&&!difference(a.bounds,pin.box);
+        });
+        if(was==previous.end())continue;
+        const auto index=std::size_t(was-previous.begin());
+        if(follows[index])continue;
+        const int dy=columnShift(index,previous,next,observed,candidates,follows,scale);
+        if(!dy)continue;
+        shifts[index]=dy;
+        const int expected=was->gapDy+dy;
+        for(auto& d:candidates)if(d.from==index&&!d.dx&&std::abs(d.dy-expected)<=2*scale)
+            d.votes=std::max(d.votes,2*int(capacity));
+        candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](const auto& d){
+            return d.from==index&&!d.dx&&std::abs(d.dy-expected)>2*scale;
+        }),candidates.end());
     }
     // An occupied thumbnail often loses half its own contour to the
     // transparent pet window. Require two distinct neighbours moving in
@@ -662,7 +797,7 @@ void match(const std::vector<Track>& previous,std::vector<Track>& next,Box from,
         t.token=(old.token||reused)?old.token:issue(serial);
         t.dx=reused?old.dx:d.dx;t.dy=reused?old.dy:d.dy;
     }
-    if(sameSize&&!reuseMotion)recoverEdges(previous,next,scale);
+    if(sameSize&&!reuseMotion)recoverEdges(previous,next,scale,f,shifts);
 }
 // During a reversal the two pet windows can briefly cover an entire
 // divider together. Only follow measured motion shared by two independent
@@ -697,7 +832,7 @@ bool coveredDivider(Box r,const std::vector<Track>& next,Box client,
 // A single incomplete scan can bridge for up to 90 ms. A measured
 // departure, clipping or foreign occlusion still releases the rider.
 void bridgeGap(const std::vector<Track>& previous,std::vector<Track>& next,
-               Box client,const InteriorFrame& f,double scale,bool reuseMotion=false){
+               Box client,const InteriorFrame& f,double scale,const Shifts& shifts,bool reuseMotion=false){
     if(!f.sampledMs||f.timedOut||difference(client,f.client)||!f.watch.active())return;
     for(const auto& pin:f.watch.slots){
         if(!pin.token||next.size()>=InteriorTracks::capacity)continue;
@@ -711,6 +846,9 @@ void bridgeGap(const std::vector<Track>& previous,std::vector<Track>& next,
         const auto start=old->missingSince?old->missingSince:f.sampledMs;
         if(f.sampledMs<start||f.sampledMs-start>=90)continue;
         if(pin.seam){
+            if(std::count_if(next.begin(),next.end(),[](const Track& t){
+                return t.supplemental&&t.kind==InteriorKind::Seam&&(t.edges&Rail);
+            })>=int(visualSeamsPerAxis))continue;
             int dy=0;
             if(!coveredDivider(pin.box,next,client,f,scale,dy))continue;
             // A late structural reply reuses the same measured scan.
@@ -722,23 +860,28 @@ void bridgeGap(const std::vector<Track>& previous,std::vector<Track>& next,
             hold.missingSince=start;hold.dy=dy;hold.edges=Rail;
             continue;
         }
+        if(!roomForCard(next))continue;
         const auto r=pin.box;
-        // A one-frame grace period must not strand a small rider at
-        // the top of a viewport that has scrolled its row out of sight.
-        // Another measured tile in this same column must corroborate
-        // both direction and displacement before rejecting the gap.
-        if(old->dy<0&&r.top+old->dy<=0&&std::any_of(next.begin(),next.end(),[&](const Track& t){
-            return t.token&&t.supplemental&&t.type==Interior::Card&&!t.missingSince&&
-                   t.bounds.left==r.left&&t.bounds.right==r.right&&t.dy<0&&r.top+t.dy<=0;
-        }))continue;
+        // Check both viewport boundaries, including the first sample of
+        // a reversal. Do not advance a held rail with an inferred offset.
+        // Keep that offset only to disambiguate the next real measurement.
+        const auto outside=[&](int dy){return r.top+dy<=0||r.top+dy>=client.height();};
+        const int gapDy=old->gapDy+shifts[old-previous.begin()];
+        if(outside(gapDy))continue;
+        if(!reuseMotion&&!gapDy&&outside(old->dy)&&
+           std::any_of(next.begin(),next.end(),[&](const Track& t){
+               return t.token&&t.supplemental&&t.type==Interior::Card&&!t.missingSince&&
+                      t.bounds.left==r.left&&t.bounds.right==r.right&&outside(t.dy)&&t.dy*old->dy>0;
+           }))continue;
         const Box contact{r.left,r.top,r.right,r.top+1};
-        const auto screen=shift(contact,client.left,client.top);
-        if(std::any_of(f.covers.begin(),f.covers.end(),[&](Box b){return touches(b,screen);}))continue;
+        const auto target=shift(contact,0,gapDy);
+        if(foreignCover(f,contact)||foreignCover(f,target))continue;
         if(std::any_of(next.begin(),next.end(),[&](const Track& t){
-            return (t.type==Interior::Popup||t.type==Interior::Card)&&touches(t.bounds,contact);
+            return (t.type==Interior::Popup||t.type==Interior::Card)&&
+                   (touches(t.bounds,contact)||touches(t.bounds,target));
         }))continue;
         auto& hold=next.emplace_back(*old);
-        hold.missingSince=start;hold.edges=Rail;hold.dx=hold.dy=0;
+        hold.missingSince=start;hold.edges=Rail;hold.dx=hold.dy=0;hold.gapDy=gapDy;
     }
 }
 bool sameLayout(const std::vector<Track>& a,const std::vector<Track>& b){
@@ -769,8 +912,9 @@ bool InteriorTracks::pending()const{
 void InteriorTracks::accept(const InteriorFrame& f,int dpi,std::uint64_t& serial,bool reuseMotion) {
     const double scale=std::clamp(dpi/96.,.75,4.);
     auto next=structures(f,scale,tracks);
-    match(tracks,next,client,f.client,scale,serial,false,reuseMotion,f.watch);
-    bridgeGap(tracks,next,client,f,scale,reuseMotion);
+    Shifts shifts{};
+    match(tracks,next,client,f.client,scale,serial,false,reuseMotion,f,shifts);
+    bridgeGap(tracks,next,client,f,scale,shifts,reuseMotion);
     client=valid(f.client)?f.client:Box{};
     tracks=std::move(next);
 }
@@ -778,8 +922,9 @@ bool InteriorTracks::acceptMotion(const InteriorFrame& f,int dpi,std::uint64_t& 
     if(!valid(f.client)||(valid(client)&&difference(client,f.client)))return false;
     const double scale=std::clamp(dpi/96.,.75,4.);
     auto next=structures(f,scale,tracks,true);
-    match(tracks,next,client,f.client,scale,serial,true,false,f.watch);
-    bridgeGap(tracks,next,client,f,scale);
+    Shifts shifts{};
+    match(tracks,next,client,f.client,scale,serial,true,false,f,shifts);
+    bridgeGap(tracks,next,client,f,scale,shifts);
     const bool changed=!sameLayout(next,tracks);
     tracks=std::move(next);
     client=f.client;

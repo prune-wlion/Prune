@@ -18,11 +18,16 @@ public:
     std::vector<Descent> descents;
 
     void build(const Snapshot& snapshot);
+    // Only the upper screen's floor can be crossed deliberately. Use
+    // physical screen seams and keep both DPI-dependent body sizes inside.
+    bool stacked(int upper,int lower)const;
+    double scale(int from,int to)const;
     // Physically possible direct ledge crossings, not all-pairs graph edges.
     std::vector<Step> exits(int from,Point foot,const Ability& pet)const;
     Route plan(int from, Point start, int to, Point goal, const Ability& ability) const;
 
 private:
     std::vector<Box> bounds_;
+    std::vector<Display> monitors_;
 };
 }

@@ -29,6 +29,7 @@ def test(s):
             draw_case(sheet,shot,row,side,label,gap)
             print(f"side {side}, edge {row}, start {d}, end {dist}, {n} frames, gap {gap:.2f}px, drift 0px",flush=True)
             check(gap>=1,"visible overlap")
+    OUT.mkdir(exist_ok=True,parents=True)
     sheet.save(OUT/"pillow-edge.png")
 
 if __name__=="__main__":

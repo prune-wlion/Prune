@@ -1,11 +1,17 @@
 #include "exploration.h"
 #include <cassert>
 #include <iostream>
+#include <string>
 using namespace prune;
 using namespace prune::terrain;
-int main(){
+int main(int argc,char** argv){
     Character p,z;z.little=true;z.pos.crawler(true);Friendship f;
-    life::Life minds(139);
+    // Motion otherwise uses the wall clock. Keep the production RNG untouched.
+    const unsigned seed=argc>1?static_cast<unsigned>(std::stoul(argv[1])):139u;
+    p.motion=Motion(seed^0x86b4a103u);
+    z.motion=Motion(seed^0x5e3a4139u);
+    life::Life minds(seed);
+    std::cout<<"Exploration seed "<<seed<<std::endl;
     life::Context w{p,z,f};
     for(int i:{0,1}){
         auto& pos=w[i].pos;
@@ -57,7 +63,17 @@ int main(){
         w.focus=(t%24600>=22200);
         if(t%239==0)minds.pulse();
         ai.update(dt,minds,w,s,graph,o);
+        const auto before=minds.link;
+        const int timeouts=minds.stats.timeouts;
+        const auto left=minds.m[0].node, right=minds.m[1].node;
         minds.tick(dt,w);
+        if(minds.stats.timeouts!=timeouts){
+            std::cout<<"Expired at "<<t<<" ticks, lead "<<before.lead<<", "<<life::stage(before.step)
+                     <<", accepted "<<before.accepted<<", deadline "<<before.deadline<<"s, prune "
+                     <<life::name(left.id)<<" "<<left.t<<"/"<<left.d<<", zy "
+                     <<life::name(right.id)<<" "<<right.t<<"/"<<right.d<<"\n";
+            assert(!minds.link.active());
+        }
         f.tick(dt,p,z,true,true,true,false,w.focus,true);
         if(w.focus)++focus;
         for(int i:{0,1}){

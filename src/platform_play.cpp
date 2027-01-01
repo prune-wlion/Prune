@@ -1,4 +1,5 @@
 #include "platform_play.h"
+#include "terrain_graph.h"
 
 namespace prune::platform {
 using namespace sculpt;
@@ -161,7 +162,10 @@ Frame Play::sample(const Stage& stage,float t,float fade)const{
     float minimum=a.left+.21f*h,maximum=a.right-.21f*h;
     if(minimum>maximum)minimum=maximum=a.x;
     start=std::clamp(start,minimum,maximum);
-    end=std::clamp(end,minimum,maximum);
+    if(across){
+        const float margin=.24f*h;
+        end=std::clamp(end,z.left+margin,z.right-margin);
+    }else end=std::clamp(end,minimum,maximum);
     if(!pair&&clock<0&&item(group,index)/10==2){
         float lip=dir>0?maximum:minimum;
         end=start+dir*std::min(1.25f*h,std::max(0.f,dir*(lip-start)));
@@ -211,6 +215,23 @@ Frame Play::sample(const Stage& stage,float t,float fade)const{
     float magnify=1+.13f*(1-step(h,40,80));
     f.angle=f.side*r;f.radius=sz*magnify*step(f.weight,0,.85f);
     f.x=mix(start,end,sat(d));f.y=floor-(.19f*f.radius+std::max(0.f,y))*h;
+    if(across&&pair){
+        // A short pass leaves the sender's seat and arrives at the
+        // recipient's own height. Never create a floor spanning the gap.
+        const float s0=reverse?z.floor:a.floor,s1=reverse?a.floor:z.floor;
+        const float phase=ramp(t,.28f,.58f);
+        const float lift=.52f*arc(phase);
+        f.radius=.79f*magnify*step(f.weight,0,.85f);
+        const bool airborne=toss.launched&&t<.58f;
+        f.floor=phase<=0?s0:phase>=1?s1:std::max(s0,s1)+h;
+        f.x=airborne?toss.x+toss.dx*phase:mix(start,end,phase);
+        f.y=(airborne?toss.y+toss.dy*phase:mix(s0,s1,phase))-(.19f*f.radius+lift)*h;
+        f.angle=f.side*phase*tau;
+        f.press=bump(t,.14f,.265f,.304f)+bump(t,.56f,.61f,.73f);
+    }else if(clock<0&&f.object==1&&slip!=0){
+        f.x=std::clamp(f.x+h*slip,minimum,maximum);
+        f.angle+=std::clamp(slip,-.42f,.42f);
+    }else if(clock<0&&f.object==0)f.spin+=wind;
     if(clock>=0){
         // Play along the underside. Never cover the digits or operate
         // a timer. A pass follows the current progress direction.
@@ -222,6 +243,9 @@ Frame Play::sample(const Stage& stage,float t,float fade)const{
         float from=std::clamp(a.x+dir*.46f*h,lo,hi);
         float path=b.kind==2?1-d:d;
         float reach=gate(t,.095f,.27f,.74f,.91f);
+        // Lift off the stopwatch before the minute changes. With reach
+        // at zero on both sides, contact resets under the resting hand.
+        if(b.kind==3)reach*=step(std::min(b.progress,1-b.progress),.0006f,.008f);
         float contact=std::clamp(mix(from,target,path)+dir*(.28f*wave+.24f*turn)*h,lo,hi);
         // Keep the ornament beside the face under the strip, above it
         // only if the gap is generous enough for both eyes to stay clear.
@@ -259,7 +283,15 @@ Frame Play::sample(const Stage& stage,float t,float fade)const{
         }
         float beat=(t-.10f)*4.94f;
         if(pair&&i!=int(reverse))beat-=.23f;
-        for(int j=0;j<4;j++)g.beat((i?s.bean:s.plum)[j],beat-j);
+        if(across){
+            const bool send=i==int(reverse);
+            const float prepare=bump(t,.08f,.22f,.31f),take=bump(t,.49f,.59f,.72f);
+            const float push=send?prepare:take;
+            g.lean(push*.79f);g.push(.39f*push);
+            g.tap(push*.83f,-push*.45f);
+            p.eyeOpen+=.18f*arc(ramp(t,.25f,.61f))-.56f*push;
+            p.curl-=.64f*bump(t,.65f,.73f,.91f);
+        }else for(int j=0;j<4;j++)g.beat((i?s.bean:s.plum)[j],beat-j);
         p.eyeOpen=std::clamp(p.eyeOpen,.025f,1.27f);
         p.gazeX=std::clamp(p.gazeX,-1.f,1.f);p.gazeY=std::clamp(p.gazeY,-1.f,1.f);
         p.tuck=.54f*sat(p.tuck);p.stretch=std::clamp(p.stretch,-.15f,.19f);p.curl=std::clamp(p.curl,-1.f,1.f);
@@ -273,6 +305,12 @@ Frame Play::sample(const Stage& stage,float t,float fade)const{
             f.handX=std::clamp(f.handX,-1.31f,1.31f);
             f.handY=std::clamp(f.handY,-.72f,1.34f);
             p.orbPulse+=.14f*hit+.065f*g.reach;
+            if(f.object==1&&std::abs(slip)>.001f&&clock<0){
+                const float effort=step(std::abs(slip),.02f,.34f);
+                f.handX=mix(f.handX,std::clamp(2*dx+std::copysign(.52f,slip),-1.34f,1.34f),effort);
+                f.handY=mix(f.handY,-.61f,effort);p.orbPulse+=.12f*effort;
+                p.eyeOpen+=.24f*effort;
+            }
         }
     }
     return f;
@@ -298,7 +336,64 @@ int Director::draw(int group,bool nearEdge){
     }
     return b.prev=b.ids[--b.left];
 }
+void Director::finish(float seconds){
+    active=loose=resting=false;frame={};idle[0]=idle[1]=0;cooldown=seconds;
+}
+
+void Director::scatter(float dt,const Stage& s){
+    using terrain::horizontal;
+    // The relay can be broken by withdrawing a panel midway through a
+    // throw. Keep the prop alive independently, on the first actual sill.
+    if(!s.enabled||!s.geometry||s.bar[0].kind||s.bar[1].kind){finish(1.7f);return;}
+    const float h=100*frame.unit,r=19*frame.radius*frame.unit;
+    int support=-1;
+    air+=dt;
+    float old=frame.y+r;
+    if(!resting){
+        frame.x+=releaseV*dt;
+        frame.y+=dt*(fallV+.5f*dt*20*h);
+        fallV+=dt*20*h;
+    }
+    float bottom=frame.y+r;
+    for(int i=0;i<int(s.geometry->surfaces.size());++i){
+        const auto& a=s.geometry->surfaces[i];
+        if(!horizontal(a.kind)||a.retiring||frame.x<a.a.x+r||frame.x>a.b.x-r)continue;
+        const auto token=uintptr_t(a.hwnd)^(uintptr_t(a.generation)<<1);
+        if(resting&&(token!=restingOn||std::abs(a.a.y-frame.floor)>.5f))continue;
+        if(!resting&&(fallV<=0||a.a.y<old-.5f||a.a.y>bottom+.001f))continue;
+        if(support<0||s.geometry->surfaces[support].a.y>a.a.y)support=i;
+    }
+    if(support>=0){
+        const auto& a=s.geometry->surfaces[support];
+        frame.floor=float(a.a.y);frame.y=frame.floor-r;
+        restingOn=uintptr_t(a.hwnd)^(uintptr_t(a.generation)<<1);
+        resting=true;fallV=0;
+        float next=std::clamp(frame.x+releaseV*dt,float(a.a.x+r),float(a.b.x-r));
+        frame.angle+=(next-frame.x)/std::max(1.f,r);frame.x=next;
+        releaseV*=std::exp(-10*dt);
+        if(rest<.39f&&rest+dt>=.39f){recoverAt=support;observers=0;}
+        rest+=dt;
+        if(rest>.4f)for(const auto& b:s.seat)
+            if(std::abs(b.floor-frame.floor)<2&&std::abs(b.x-frame.x)<.83f*b.h)
+                rest=std::max(rest,4.62f);
+        if(rest>4.62f)frame.radius=std::max(.0f,frame.radius-dt*2.7f);
+    }else{
+        frame.floor=frame.y+1.3f*h;frame.angle+=dt*4;
+        resting=false;rest=0;
+    }
+    for(int i=0;i<2;++i){
+        auto& a=s.seat[i];auto& face=frame.pose[i];
+        if(!a.ready)observers&=~(1<<i);
+        face={};face.gazeY=-.83f;face.pitch=-.16f;face.eyeOpen=1.21f;
+        face.gazeX=std::tanh((frame.x-a.x)/std::max(1.f,a.h));
+        if(!i){frame.handX=face.gazeX;frame.handY=-.43f;}
+    }
+    if(frame.radius<=.01f||air>7||(!resting&&air>2.8f))finish(2.1f);
+}
+
 void Director::tick(float dt,const Stage& s){
+    recoverAt=-1;
+    if(loose){scatter(std::clamp(dt,.0f,.05f),s);return;}
     auto& p=s.seat[0];auto& z=s.seat[1];
     auto near=[](const Seat& a,const Bar& b){
         float gap=a.floor-a.h-b.bottom;
@@ -308,11 +403,52 @@ void Director::tick(float dt,const Stage& s){
     bool together=p.ready&&z.ready&&p.support==z.support&&std::abs(p.floor-z.floor)<3&&
           distance>.56f*(p.h+z.h)&&distance<4.7f*std::min(p.h,z.h)&&
           std::min(p.right,z.right)>=std::max(p.x,z.x)&&std::max(p.left,z.left)<=std::min(p.x,z.x);
+    const auto& left=p.x<z.x?p:z;const auto& right=p.x<z.x?z:p;
+    const float gap=right.left-left.right,h=std::min(p.h,z.h);
+    const bool adjacent=!together&&p.ready&&z.ready&&h>0&&p.support!=z.support&&
+        gap>=0&&gap<1.19f*h&&std::abs(p.floor-z.floor)<.74f*h&&
+        distance>.69f*(p.h+z.h)&&distance<3.3f*h&&
+        left.x<left.right-.25f*h&&right.x>right.left+.25f*h;
     if(active){
-        int m=mask();stopping|=!s.enabled||(m==3&&!together);
+        const float stepTime=std::clamp(dt,.001f,.05f);
+        if(play.clock<0&&!play.across&&(frame.object==0||frame.object==1)){
+            auto& a=s.seat[play.group==Bean?1:0];
+            auto& b=last.seat[play.group==Bean?1:0];
+            const float dx=a.x-b.x,unit=std::max(a.h,1.f);
+            float v=std::clamp(dx/(stepTime*unit),-12.f,12.f);
+            // Integrate the loss of velocity once. A fan coasts for up
+            // to half a turn. A top slips and is arrested by the hand.
+            float decel=std::clamp((platformV-v)/10,-1.f,1.f);
+            if(std::abs(platformV)>1.35f&&decel*platformV>0){
+                drift=std::clamp(drift+decel*4.8f,-6.f,6.f);
+                spinV=std::clamp(spinV+decel*1.9f,-2.f,2.f);
+            }
+            platformV=v;
+            play.slip=std::clamp(play.slip+drift*stepTime,-.72f,.72f);
+            drift*=std::exp(-8*stepTime);play.slip*=std::exp(-2.5f*stepTime);
+            play.wind+=spinV*(-std::expm1(-8*stepTime))/8;spinV*=std::exp(-8*stepTime);
+        }
+        if(play.across&&play.toss.launched&&time/play.length<.58f){
+            const auto& sink=s.seat[(play.index&1)?0:1];
+            const float x=play.toss.x+play.toss.dx;
+            if(!adjacent||p.support!=last.seat[0].support||z.support!=last.seat[1].support||
+                x<sink.left||x>sink.right||std::abs(sink.x-x)>.77f*sink.h||
+                std::abs(sink.floor-play.toss.y-play.toss.dy)>.13f*sink.h){
+                const float duration=.30f*play.length;
+                loose=true;observers=3;resting=false;++missed;air=rest=0;
+                releaseV=play.toss.dx/duration;
+                fallV=(play.toss.dy-2.08f*100*frame.unit*(1-2*ramp(frame.t,.28f,.58f)))/duration;
+                scatter(stepTime,s);return;
+            }
+        }
+        int m=mask();stopping|=!s.enabled||(m==3&&!(play.across?adjacent:together));
         for(int i=0;i<2;i++)if(m&(1<<i)){
             auto& a=s.seat[i];
             auto& b=last.seat[i];
+            if(play.clock<0&&s.geometry&&(!a.ready||a.support!=b.support)){
+                // Never keep a rotating toy on a vanished surface.
+                finish(1.7f);return;
+            }
             stopping|=!a.ready||a.support!=b.support||std::abs(a.x-b.x)>a.h*.65f||std::abs(a.floor-b.floor)>a.h*.66f;
             if(play.clock>=0)stopping|=!near(a,s.bar[play.clock])||s.bar[play.clock].kind!=last.bar[play.clock].kind;
         }
@@ -322,6 +458,13 @@ void Director::tick(float dt,const Stage& s){
             active=false;frame={};idle[0]=idle[1]=0;
             cooldown=stopping?1.7f:5.f+(rng()%95)*.1f;
             return;
+        }
+        if(play.across&&!stopping){
+            if(!play.toss.launched&&time/play.length>=.28f){
+                auto start=play.sample(s,.28f),end=play.sample(s,.58f);
+                play.toss={start.x,start.floor,end.x-start.x,end.floor-start.floor,true};
+            }
+            if(frame.t<.58f&&time/play.length>=.58f)++caught;
         }
         frame=play.sample(last,time/play.length,fade);
         return;
@@ -348,14 +491,16 @@ void Director::tick(float dt,const Stage& s){
         }
         if(group<0)return;
         timerWait=23.f+(rng()%280)*.1f;
-    }else if(together&&ok[0]&&ok[1]&&rng()%100<62)group=Together;
+    }else if((adjacent||together)&&ok[0]&&ok[1]&&(adjacent||rng()%100<62))group=Together;
     else group=who;
     auto& a=s.seat[who];
     int side=a.right-a.x>a.x-a.left?1:-1;
     if(std::min(a.x-a.left,a.right-a.x)>1.56f*a.h&&rng()%2)side=-side;
     float rim=std::min(a.x-a.left,a.right-a.x);
     bool nearEdge=group<Together&&rim>.55f*a.h&&rim<1.78f*a.h;
-    int n=draw(group,nearEdge);
+    const bool relay=adjacent&&group==Together;
+    const int small[]={2,3,8,9,14,15}; // tops, rollers and small gears
+    int n=relay?small[rng()%6]:draw(group,nearEdge);
     if(nearEdge&&(item(group,n)/10==2||item(group,n)/10==9))side=-side;
     if(bar>=0){
         auto& b=s.bar[bar];
@@ -366,6 +511,9 @@ void Director::tick(float dt,const Stage& s){
             side=a.x>other.x?1:-1;
     }
     play={group,n,side,bar,(group==Together?4.45f:bar>=0?3.45f:3.72f)+(rng()%65)*.01f};
+    play.across=relay;
+    if(relay)play.length=2.02f;
+    platformV=drift=spinV=0;
     active=true;last=s;time=0;fade=1;stopping=false;
     frame=play.sample(s,0);
 }

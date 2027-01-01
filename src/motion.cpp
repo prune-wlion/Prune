@@ -127,10 +127,21 @@ void Motion::deferSleep(bool airborne) {
 
 void Motion::trigger(Action a, float x, float y) {
     quiet_ = 0;
-    if (a == Action::Click && wantsSleep()) a = Action::Wake;
+    woken_=a==Action::Click&&wantsSleep();
+    if(woken_)a=Action::Wake;
+    if(a==Action::Wake){
+        wakeSide_=x<0?-1:1;
+        night_=peerNear_=false;
+    }
     if (a != Action::Sleep) pendingSleep_=false;
     if (a == action_ && (a == Action::Sleep || a == Action::Drag)) return;
     begin(a, x, y);
+}
+
+void Motion::lookOnWake(int side,bool night,bool near){
+    if(action_!=Action::Wake)return;
+    night_=night;peerNear_=near;
+    if(!woken_||std::abs(inputX_)<.08f)wakeSide_=side;
 }
 
 void Motion::orb(float x, float y, bool visible) {
@@ -442,8 +453,18 @@ Pose Motion::sample() const {
         p.pitch-=.026f*beat(f,6.2f,6.64f,7.25f);
         p.eyeWide+=.025f*beat(f,6.46f,6.8f,7.5f);break;
     }
-    case Action::Wake:
-        p.gazeX+=d*(.42f*beat(t,.36f,.57f,.84f)-.29f*beat(t,.88f,1.14f,1.48f));break;
+    case Action::Wake:{
+        // The bedding fades during the first .94 s. Sustain the look
+        // long enough to see the head catch up once the cap has lifted.
+        const float rise=woken_?.17f:night_?.60f:.42f;
+        const float glance=phrase(t,rise,woken_?.73f:.94f,1.16f,1.555f);
+        float reach=woken_?.96f:peerNear_?.82f:.31f;
+        p.gazeX+=wakeSide_*reach*glance;
+        p.yaw+=wakeSide_*(woken_?.36f:peerNear_?.27f:.085f)*beat(t,.55f,1.09f,1.555f);
+        p.gazeY+=(woken_?.56f*unit(inputY_):peerNear_?-.17f:.14f)*glance;
+        p.eyeOpen=std::clamp(p.eyeOpen*(1+(woken_?.14f:0.f)*glance-(night_?.32f:0.f)*glance),.10f,1.15f);
+        p.stretch+=(woken_?-.034f:.023f)*glance;
+        break;}
     case Action::Rest:
         p.pitch-=.047f*beat(t,5.32f,6.12f,7.14f);break;
     case Action::Happy:

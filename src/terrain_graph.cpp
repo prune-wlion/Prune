@@ -44,7 +44,7 @@ void split(Graph& graph, int display, const WindowInfo& w, Kind kind, int line,
         auto& out=hidden ? graph.occluded : graph.surfaces;
         // Never turn a sliver exposed by another window into a foothold.
         if (!hidden && w.interior!=Interior::None && b-a<24) return;
-        out.push_back({w.hwnd,w.generation,display,kind,p,q,!horizontal(kind),{},w.interior,w.host});
+        out.push_back({w.hwnd,w.generation,display,kind,p,q,!horizontal(kind),{},w.interior,w.host,w.retiring});
     };
     std::sort(masks.begin(),masks.end());
     int first=lo,last=lo;
@@ -203,7 +203,18 @@ void contact(Graph& graph, int i, int j,const Snapshot& scene) {
 }
 }
 
+bool Graph::stacked(int upper,int lower)const{
+    if(upper<0||lower<0||upper==lower||std::max(upper,lower)>=int(monitors_.size()))return false;
+    const auto& a=monitors_[upper];
+    const auto& b=monitors_[lower];
+    return !a.fullscreen&&!b.fullscreen&&a.screen.bottom==b.screen.top&&
+           std::min(a.work.right,b.work.right)>std::max(a.work.left,b.work.left);
+}
+double Graph::scale(int from,int to)const{
+    return double(std::max(1,monitors_[to].dpi))/std::max(1,monitors_[from].dpi);
+}
 void Graph::build(const Snapshot& snapshot) {
+    monitors_=snapshot.displays;
     surfaces.clear();
     occluded.clear();
     links.clear();
@@ -334,6 +345,7 @@ struct Planner {
         return {std::max(spans[i].lo,s.a.x+margin),std::min(spans[i].hi,s.b.x-margin)};
     }
     void add(Step e) {
+        if(surfaces[e.to].retiring)return;
         outgoing[e.from].push_back(int(edges.size()));
         edges.push_back(e);
     }
@@ -347,7 +359,7 @@ struct Planner {
     // loop could miss a narrow intervening ledge or an airborne return to
     // the takeoff platform.
     bool clearArc(Point a, Point b, double up, double time, int origin, int destination) const {
-        if (origin!=destination) {
+        if (origin!=destination&&!graph.stacked(origin,destination)&&!graph.stacked(destination,origin)) {
             // The bottom of a monitor can be above the next monitor's
             // taskbar. Clear the higher work-area edge before crossing.
             const auto src=screens[origin], dst=screens[destination];
@@ -378,7 +390,9 @@ struct Planner {
     void flight(int i, Point p, int j, Point q, bool allowJump=true) {
         const Point a=center(i,p), b=center(j,q);
         const int origin=surfaces[i].display, destination=surfaces[j].display;
-        const int ceiling=std::max(screens[origin].top,screens[destination].top);
+        const bool stacked=graph.stacked(origin,destination)||graph.stacked(destination,origin);
+        const int ceiling=stacked?std::min(screens[origin].top,screens[destination].top):
+                                  std::max(screens[origin].top,screens[destination].top);
         const double rise=a.y-b.y,g=pet.gravity;
         const double travel=std::abs(a.x-b.x)/std::min(6*pet.height,3*pet.speed);
         // Reject impossible candidates before constructing their arcs.
@@ -425,6 +439,23 @@ struct Planner {
         const bool seam=a.display!=b.display;
         if (seam) {
             const auto l=screens[a.display],r=screens[b.display];
+            const bool down=graph.stacked(a.display,b.display);
+            if(down||graph.stacked(b.display,a.display)){
+                if((down?a:b).kind!=Kind::Floor||!spans[i].valid()||!spans[j].valid())return;
+                const double margin=radius*std::max(1.,graph.scale(a.display,b.display));
+                if(b.a.y-2*margin<r.top||a.a.y-2*radius<l.top)return;
+                const Span channel{std::max(a.a.x,b.a.x)+margin,std::min(a.b.x,b.b.x)-margin};
+                if(!channel.valid())return;
+                // A straight downward transfer uses an exposed one-way floor,
+                // never encounters hidden desktop pixels or skips lower ledges.
+                // Refuse a one-way expedition if the reverse impulse is impossible.
+                const double dy=std::abs(b.a.y-a.a.y);
+                const double impulse=pet.jump*((pet.lever&&!pet.zy&&pet.energy>=.38)?1.115:1.);
+                if(2*pet.gravity*dy>impulse*impulse*std::min(1.,graph.scale(a.display,b.display)))return;
+                const double x=channel.near(down?start.x:goal.x);
+                flight(i,{x,a.a.y},j,{x,b.a.y},!down);
+                return;
+            }
             if (l.right!=r.left && r.right!=l.left) return;
             if (std::min(l.bottom,r.bottom)-std::max(l.top,r.top)<2*radius) return;
         }
@@ -651,14 +682,24 @@ std::vector<Step> Graph::exits(int from,Point foot,const Ability& pet)const{
        pet.height<=0||pet.gravity<=0||pet.speed<=0)return {};
     Planner choices(*this,bounds_,pet);
     if(!choices.spans[from].valid())return {};
-    choices.indexLevels();
+    choices.connect(foot);
+    if(pet.zy)for(int j:choices.walls)
+        if(surfaces[j].hwnd&&surfaces[j].display==surfaces[from].display)
+            choices.wall(from,j,false);
+    std::vector<Step> exits;
+    for(auto id:choices.outgoing[from]){
+        auto e=choices.edges[id];
+        if(e.move==Move::Walk||e.move==Move::Corner)exits.push_back(e);
+    }
+    choices.edges.clear();
     for(int j:choices.levels){
         const auto& s=surfaces[j];
         if(j==from||!s.hwnd||s.hwnd==surfaces[from].hwnd||
            !choices.spans[j].valid()||s.length()<1.25*pet.height)continue;
         choices.platforms(from,j,foot,{(s.a.x+s.b.x)*.5,s.a.y});
     }
-    return std::move(choices.edges);
+    exits.insert(exits.end(),choices.edges.begin(),choices.edges.end());
+    return exits;
 }
 
 Route Graph::plan(int from, Point start, int to, Point goal, const Ability& ability) const {
@@ -666,6 +707,7 @@ Route Graph::plan(int from, Point start, int to, Point goal, const Ability& abil
     if (from<0 || from>=count || to<0 || to>=count || ability.height<=0 || ability.speed<=0 ||
         ability.gravity<=0 || !std::isfinite(start.x) || !std::isfinite(start.y) ||
         !std::isfinite(goal.x) || !std::isfinite(goal.y)) return {{},0,"invalid"};
+    if (surfaces[to].retiring&&from!=to)return {{},0,"retiring"};
     if (!enabled(surfaces[from].kind,ability) || !enabled(surfaces[to].kind,ability)) return {{},0,"disabled"};
     Planner planner(*this,bounds_,ability);
     if (!planner.spans[from].valid() || !planner.spans[to].valid()) return {{},0,"clearance"};

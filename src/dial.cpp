@@ -500,12 +500,18 @@ struct Art {
             float lean=std::min(1.f,std::min(edge-start,end-edge)*.16f);
             float gap=lean*2;
             Path part;
-            part.AddLine(58.f,16.f,edge-2.25f*lean,16.f);
+            float trail=d.seam<0?start+(edge-start-4)*d.seam*d.seam:58.f;
+            part.AddLine(trail,16.f,edge-2.25f*lean,16.f);
             part.AddBezier(edge-2.25f*lean,16.f,edge+1.7f*lean,17.f,
                            edge-1.7f*lean,23.f,edge+2.25f*lean,24.f);
-            part.AddLine(edge+2.25f*lean,24.f,58.f,24.f);part.CloseFigure();
+            part.AddLine(edge+2.25f*lean,24.f,trail,24.f);part.CloseFigure();
             auto margin=g.Save();g.TranslateTransform(gap,0);fill(part,zy?0xfffac0c6:0xff312934);g.Restore(margin);
             grad(part,F(0,15),F(0,25),mix(coral,zy?0xffffebea:paper,.1f),coral);
+        }
+        if(d.seam!=0){
+            float k=std::abs(d.seam);
+            float x=d.seam<0?end-4:start+4;
+            tile(x-3,17,6,6,3,fade(0xfffff3d8,k));
         }
         g.Restore(s);
         if(d.force>.001f){

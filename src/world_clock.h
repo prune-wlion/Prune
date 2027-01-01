@@ -17,6 +17,16 @@ struct Clock {
             if(n==1||n==7||n==30||n%100==0||n%365==0)
                 s.emit(Milestone,3,L"相伴 "+std::to_wstring(n)+L" 天",L"小屋的日历又翻过了一页。");
         }
+        if(day>s.lastDay){
+            // If the room stayed shut during one or several milestones, save
+            // a single opportunity. Do not queue a backlog of old ceremonies.
+            const int before=int(std::max<std::int64_t>(0,s.lastDay-s.firstDay));
+            const int now=int(day-s.firstDay);
+            if(!s.souvenirDue)s.keepsakes.party=0;
+            if((before<1&&now>=1)||(before<7&&now>=7)||(before<30&&now>=30)||
+               before/100<now/100||before/365<now/365)s.souvenirDue=true;
+            s.keepsakes.ceremony[0]=s.keepsakes.ceremony[1]=0;
+        }
         s.lastDay=std::max<std::int64_t>(s.lastDay,day);
     }
     void read(State& s){auto now=std::time(nullptr);std::tm t{};localtime_s(&t,&now);set(s,t);}

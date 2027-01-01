@@ -8,6 +8,7 @@ namespace prune {
 // The menu, studio portraits and the live character share this exact order.
 class BeanMotion {
 public:
+    float heldEffort=1;
     enum Face { Idle, Joy, Curious, Listening, Focused, Sleeping, Surprise, Tired, Shy, Relaxed };
 
     static Pose portrait(int face) {
@@ -140,8 +141,17 @@ public:
             value_.tapLeft+=.13f*pulse(u,4.36f,4.57f,5.22f);
         }
         if(a==Action::Wake){
-            value_.tapLeft+=.55f*pulse(age_,.16f,.55f,.87f);
-            value_.tapRight+=.46f*pulse(age_,.43f,.78f,1.13f);
+            const float age=motion.wakeAge();
+            if(motion.touchedAwake()){
+                float steady=pulse(age,.09f,.46f,1.04f);
+                value_.rub=motion.wakeSide()*.87f*steady;
+                value_.dab=.66f*steady;
+                value_.roll-=motion.wakeSide()*.11f*steady;
+                value_.eyeOpen*=std::clamp(base.eyeOpen,.38f,1.17f);
+            }else{
+                value_.tapLeft+=.55f*pulse(age,.16f,.55f,.87f);
+                value_.tapRight+=.46f*pulse(age,.43f,.78f,1.13f);
+            }
         }
     }
 
@@ -184,11 +194,11 @@ private:
         return v;
     }
 
-    static void struggle(Pose& p,const Pose& base,float t) {
+    void struggle(Pose& p,const Pose& base,float t) const {
         // Surprise, then repeated efforts with a short breath between them.
         // The user's grip stays fixed. The crown pulls first and the native
         // skirt folds kick alternately, slightly behind the twist.
-        const float wind=smooth((t-.09f)/.18f);
+        const float wind=smooth((t-.09f)/.18f)*heldEffort;
         const float phase=16.7f*t+.58f*std::sin(4.5f*t);
         const float breath=pulse(std::fmod(t,1.77f),1.24f,1.46f,1.72f);
         const float force=wind*(1-.50f*breath);
@@ -196,7 +206,8 @@ private:
         const float strain=.5f+.5f*std::cos(phase*2-.28f);
         p.irritation=wind*(1-.24f*breath);
         p.eyeOpen=mix(1.32f,.24f+.19f*strain+.18f*breath,wind);
-        p.eyeWide=1.24f;
+        p.eyeWide=1+.24f*heldEffort;
+        p.eyeOpen-=.49f*(1-heldEffort);
         p.curl=.06f*wind;
         p.gazeX=.34f*base.gazeX-.41f*swing*force;
         p.gazeY=.26f*base.gazeY+.39f*wind;

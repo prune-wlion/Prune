@@ -523,7 +523,9 @@ struct Friendship {
         secret=preview=act=queuedAct=-1;
         automaticAct=false;
     }
-    void clicked(bool little) { stop();echo=1.7f;lead=little; }
+    enum TouchKind {Body,Orb,Skirt};
+    TouchKind touch=Body;
+    void clicked(bool little,TouchKind kind=Body) {stop();echo=1.7f;lead=little;touch=kind;}
     void start(Scene s,Character& p,Character& q,bool both,bool autonomous=false) {
         if ((s==Mirror||s==Duet||s==Spar||s==Secret)&&!both)return;
         if(s!=Nap&&s!=Celebrate&&(p.wantsSleep()||(both&&q.wantsSleep())))return;
@@ -647,11 +649,12 @@ struct Friendship {
            (passing&&(p.pos.moving()||q.pos.moving())))) stop();
         bool still=p.pos.grounded()&&!p.pos.moving()&&(!pair||(q.pos.grounded()&&!q.pos.moving()));
         if (scene==Free) {
+            if(!pair)echo=0;
             if (echo>0&&pair) {
                 float old=echo;echo-=dt;
                 gazeP=lead?dir:0;gazeQ=lead?0:-dir;
                 Character& listener=lead?p:q;
-                if (old>=1.32f&&echo<1.32f&&!listener.wantsSleep()&&!listener.pos.dragging())
+                if (touch==Body&&old>=1.32f&&echo<1.32f&&!listener.wantsSleep()&&!listener.pos.dragging())
                     listener.motion.perform(Action::Happy);
             }
             const bool canPlay=automatic&&gravity&&(allowed||queued)&&!busy&&
@@ -915,6 +918,10 @@ struct Friendship {
                     stop(13+random()*17);
                 }
             } else if (scene==Celebrate) {
+                if(stage<0){
+                    gazeP=dir;gazeQ=-dir;
+                    if(time>=.39f){p.motion.trigger(Action::Happy);time=0;stage=0;}
+                }
                 if (time>=.48f&&!stage) {
                     if(both) {
                         q.motion.perform(Action::Happy);

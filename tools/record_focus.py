@@ -137,7 +137,7 @@ class Recorder:
         for _ in range(10):
             gen, w, h = struct.unpack("<iii", C.string_at(self.addr, 12))
             if gen > 0 and not gen & 1 and w > 0 and h > 0:
-                check(w <= 2048 and h <= 512 and 12 + w*h*4 <= self.capacity,
+                check(max(w,h) <= 2048 and 12 + w*h*4 <= self.capacity,
                       f"Invalid shared frame size {w}x{h}")
                 r = W.RECT()
                 check(self.pet.owned(hwnd) and win.rect(hwnd, C.byref(r)), "Lost focus window")

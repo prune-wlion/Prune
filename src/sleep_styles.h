@@ -26,7 +26,7 @@ struct Album {
     Bag bag[3]{};
     float quiet[2]{},cheer[2]{},tired[2]{},company[2]{},curious[2]{};
     float affection=0;
-    bool dark=false,orb=true;
+    bool dark=false,orb=true,recallCatch=false;
     unsigned random=0;
     void conditions(const life::Life&,int hour,bool green);
     Style draw(int group);
@@ -41,6 +41,7 @@ struct Bearing {
     float bottom=0,left=1,right=-1,mid=0;
 };
 Bearing bearing(const Pose&,bool little);
+void keepSeat(Pose& pose,const Pose& previous,bool little,float height);
 struct Duet {
     Pose p,z;
     OrbPoint hand;
@@ -49,11 +50,14 @@ struct Duet {
 struct Stage {
     float h=100,k=82,apart=116; // physical heights and centre gap
     float pRise=0,zRise=0;    // any riser under a smaller sleeper
-    bool room=false;
+    bool room=false,recallCatch=false;
+    unsigned dreamSeed=0;
 };
+void separate(Pose& p,Pose& z,int side,const Stage&,float weight);
 Duet sample(Style,float seconds,float leaving,int side,const Stage&);
 void blend(Pose& base,const Pose& target,float weight);
 void guide(OrbPoint& ball,const OrbPoint& hand,float amount);
+void clearHand(OrbPoint& ball,const Pose& pose,float weight);
 
 struct Loft {
     Album album;

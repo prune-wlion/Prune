@@ -183,6 +183,89 @@ static void dividerDrag(int hz){
     l.refresh(0);assert(r.freefall); // tangential jump is a relayout
 }
 
+struct ScrollLab:Lab {
+    int actor;
+    ScrollLab(int hz,int i,int height=60):Lab(hz),actor(i){
+        s.windows.erase(s.windows.begin()+1);
+        auto& card=s.windows.front();
+        card.interior=Interior::Card;card.rect={250,470,860,640};card.sliding=true;
+        graph.build(s);
+        w[i].pos.restore(540,940,height,true);
+        place(i,{540,470});
+    }
+    void step(int dy,int host=0){
+        auto& card=s.windows.front().rect;
+        card.top+=dy+host;card.bottom+=dy+host;
+        s.windows.back().rect.top+=host;s.windows.back().rect.bottom+=host;
+        refresh(actor);frame(actor);
+        auto& r=explore[actor];
+        assert(!r.flight()&&r.bound&&r.foot.owner==11&&r.foot.point.y==card.top);
+    }
+};
+static void afterScroll(int hz){
+    for(int i:{0,1})for(int height:{32,60,138})for(int dir:{-1,1})for(bool reverse:{false,true}){
+        ScrollLab l(hz,i,height);
+        auto& r=l.explore[i];
+        const int travel=height*2/3;
+        auto leg=[&](int distance){
+            const int frames=hz/10;
+            for(int j=0;j<frames;++j)l.step(distance*(j+1)/frames-distance*j/frames);
+        };
+        if(reverse)leg(-dir*travel);
+        leg(dir*travel);
+        l.step(-dir); // a rounding correction cannot change the last substantial direction
+        assert(!r.confirm&&r.afterScroll.direction==dir&&r.afterScroll.reversed==reverse);
+        const auto foot=r.foot.point;
+        double peak=0,back=0,hand=0,lead=0,trail=0,eyesAt=0,handAt=0;
+        for(int n=0;n<2*hz;++n){
+            const auto pose=l.frame(i);
+            assert(r.foot.point.x==foot.x&&r.foot.point.y==foot.y&&r.bound&&!r.flight());
+            // Compare with the same spring and physical contact, removing
+            // only the attention pose. The orbit trails the eye movement.
+            auto still=r;still.confirm=0;still.afterScroll={};
+            Pose base;still.shape(base,0,0);
+            const double gaze=-dir*(pose.gazeY-base.gazeY);
+            const double elapsed=(n+2)*l.dt; // includes the correction frame
+            if(gaze>peak){peak=gaze;eyesAt=elapsed;}
+            back=std::max(back,-gaze);
+            const double orb=-dir*(pose.orbAngle-base.orbAngle);
+            if(orb>hand){hand=orb;handAt=elapsed;}
+            double a=pose.tapLeft-base.tapLeft,b=pose.tapRight-base.tapRight;
+            if(dir>0)std::swap(a,b);
+            lead=std::max(lead,a);trail=std::max(trail,b);
+        }
+        assert(peak>.64&&std::abs(eyesAt-.37)<=l.dt&&(reverse?back>.27:back<.001));
+        if(i)assert(lead>.40&&trail>.27&&!hand);
+        else assert(hand>.27&&handAt>eyesAt+.07&&handAt<eyesAt+.19&&!lead&&!trail);
+        assert(!r.confirm&&!r.afterScroll.direction&&!r.interiorActing());
+    }
+    for(int i:{0,1})for(int mode=0;mode<9;++mode){
+        ScrollLab l(hz,i);auto& r=l.explore[i];r.inquiry.pending=false;
+        if(mode==0)for(int j=0;j<hz;++j)l.step(j%2?1:-1);
+        if(mode==1)l.step(0,-52); // moving the whole window
+        if(mode==2){l.s.windows[0].sliding=false;l.step(-27);}
+        if(mode>=3){
+            l.step(48);
+            for(int n=0;n<hz/4;++n)l.frame(i);
+            assert(r.confirm>0);
+            if(mode==3)l.frame(i,false);
+            if(mode==4){l.w[i].pos.grab(540,480);l.frame(i);assert(!r.bound);}
+            if(mode==5)r.release("test");
+            if(mode==6){l.o.autonomous=false;l.frame(i);}
+            if(mode>=7){
+                l.w.both=true;l.w.reserved=1u<<(1-i);
+                if(mode==7)l.w.focus=true;
+                else l.w[i].motion.perform(Action::Sleep);
+                l.explore.update(l.dt,l.minds,l.w,l.s,l.graph,l.o);
+            }
+        }
+        for(int n=0;n<hz;++n){
+            assert(!r.confirm&&!r.afterScroll.direction);
+            l.frame(i);
+        }
+    }
+}
+
 static void releaseAt(Placement& pos,int x,int y,bool flick=false){
     pos.grab(pos.x(),pos.y());pos.drag(x,y,.04f);
     pos.release(flick?0.f:1.f);
@@ -737,6 +820,7 @@ int main(int argc,char** argv){
         motion(hz);
         changes(hz);
         dividerDrag(hz);
+        afterScroll(hz);
         for(auto side:{Kind::Left,Kind::Right,Kind::Under})for(bool lost:{false,true})
             gripManual(hz,side,lost);
         lowCatch(hz);

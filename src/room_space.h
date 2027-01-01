@@ -30,6 +30,9 @@ inline float rackDepth(int toy){
     int st=toyStorage(toy);
     return st==Shelf?anchorDepth(st)+9:st==Desk&&toy==Flower?anchorDepth(st)-9:anchorDepth(st);
 }
+inline float rackDepth(const State& s,int toy){
+    return s.keepsakes.where(toy)>=0?99.f:rackDepth(toy);
+}
 inline float sizeAtRest(int toy){return toy<3?.72f:toy<9?.86f:.78f;}
 struct Floor {
     std::array<Box,18> box{};

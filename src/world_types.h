@@ -54,8 +54,21 @@ struct Entry {
     Event kind=Visit; int actors=3; // bit mask, 1 Prune, 2 zy, 3 both
     std::wstring title,detail;
 };
+// The only persistent facts are dates, who cared for the plant, and
+// which objects were left out. Offers, blending and cues are local to a visit.
+struct Keepsakes {
+    int watered=0,carers=0,party=0;
+    struct LeftOut {int toy=-1,seen=0;};
+    LeftOut spot[2]{};
+    int where(int item)const{
+        if(item>=0)for(int k:{0,1})if(spot[k].toy==item)return k;
+        return -1;
+    }
+    float flourish=0,ceremony[2]{};
+};
 struct State {
     Person pet[2];
+    Keepsakes keepsakes{};
     Settings prefs{};
     float yaw=0,pitch=0; // Independent orbit angles, in radians
     std::array<Furniture,FurnCount> furniture{};
@@ -65,6 +78,8 @@ struct State {
     double time=0; // host seconds, monotonic since launch
     int hour=12,minute=0; // local time
     bool focus=false, busy=false, fullscreen=false, open=false,  editing=false, autonomous=true;
+    bool souvenirDue=false,roomObscured=false;
+    bool watchingRoom()const{return open&&!roomObscured&&!fullscreen&&!busy&&!focus&&!editing;}
     int invitation=0; // 1 when inviting the user to peek inside
     int inviter=0; // bit mask
     float inviteTime=0;
@@ -91,7 +106,13 @@ inline void layout(State& s,int id){
 inline int toyStorage(int toy){
     return toy<3?Chest:toy<9?Shelf:Desk;
 }
+inline int toyStorage(const State& s,int toy){
+    return s.keepsakes.where(toy)>=0?Rug:toyStorage(toy);
+}
 inline Point toyHome(const State& s,int toy){
+    int corner=s.keepsakes.where(toy);
+    if(corner>=0)return {s.furniture[Rug].gx()+(corner?82.f:-82.f),s.furniture[Rug].y()-10};
+
     const auto& f=s.furniture[toyStorage(toy)];
     constexpr int dx[]={-23,0,23,-22,0,22,-22,0,22,-28,0,28};
     constexpr int rise[]={36,36,36,144,143,146,79,79,79,25,36,25};

@@ -5,7 +5,7 @@
 <p align="center"><strong>A plum and an octopus live on your Windows desktop.</strong></p>
 
 <p align="center"><a href="https://github.com/prune-wlion/Prune/releases/latest/download/Prune-Windows-x64.zip"><img src="media/download.svg" alt="Download for Windows x64" width="262" height="46"></a><br>
-<a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-in-motion.mp4">Download the 54-second film</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-media.zip">Full-size captures</a></p>
+<a href="https://github.com/prune-wlion/Prune/releases/latest/download/prune-in-motion.mp4">Download the 54-second film</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest">Release notes</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest/download/prune-media.zip">Full-size captures</a></p>
 
 ## Meet prune and zy
 

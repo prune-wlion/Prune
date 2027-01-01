@@ -25,6 +25,23 @@ public:
     }
 
     int id()const { return style_; }
+    int encounter()const {return greeting_;}
+    // Match a change of intent to the actual support cycle, independent
+    // of the slower facial phrasing. Fade out before changing scores.
+    void contact(float dt,float signedSpeed,float phase,bool nearby,bool asleep){
+        if(!side_||std::abs(signedSpeed)<.035f){
+            distance_=0;greeting_=0;pending_=0;lastPhase_=phase;return;
+        }
+        distance_+=std::abs(signedSpeed)*dt;
+        const float delta=std::abs(phase-lastPhase_);
+        bool plant=little_?std::sin(phase)*std::sin(lastPhase_)<=0&&delta>.001f:
+            phase*lastPhase_<=0&&delta>.001f&&delta<3.14f;
+        lastPhase_=phase;
+        int intent=!nearby?0:asleep?2:1;
+        if(distance_>1.54f&&plant&&intent!=greeting_){
+            pending_=intent;changing_=true;
+        }
+    }
     // Feed signed resting heights per second. Zero releases the layer. A
     // momentary course reversal unwinds the reach before changing hands.
     void tick(float dt,bool little,float speed,const life::Mind& mind,bool social=false,bool cautious=false) {
@@ -40,13 +57,20 @@ public:
             dt-=remaining;
             side_=0;style_=-1;envelope_=0;
         }
-        if(!want)return;
+        if(!want){changing_=false;greeting_=pending_=0;distance_=0;return;}
         if(!side_){
             side_=want;little_=little;phase_=0;
+            changing_=false;greeting_=pending_=0;distance_=0;
             style_=choose(mind,social,cautious);
             tempo_=.84f+.23f*mind.needs[life::Energy]+.08f*mind.traits[life::Activity];
         }
-        envelope_=std::min(1.f,envelope_+dt/(little?.18f:.33f));
+        if(changing_){
+            envelope_=std::max(0.f,envelope_-dt/.145f);
+            if(envelope_==0){
+                changing_=false;greeting_=pending_;phase_=0;
+                style_=greeting_==2?4:greeting_==1?8:choose(mind,false,cautious);
+            }
+        }else envelope_=std::min(1.f,envelope_+dt/(little?.18f:.33f));
         // Slow intent beats over the faster distance-locked foot cycle.
         phase_=std::fmod(phase_+dt*tempo_*((little?.46f:.40f)+.056f*v),1.f);
     }
@@ -122,7 +146,9 @@ public:
     }
 
 private:
-    int style_=-1,side_=0;
+    int style_=-1,side_=0,greeting_=0,pending_=0;
+    float distance_=0,lastPhase_=0;
+    bool changing_=false;
     bool little_=false;
     float phase_=0,envelope_=0,tempo_=1;
     std::array<unsigned char,count+1> since_{};

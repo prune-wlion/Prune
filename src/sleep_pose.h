@@ -15,6 +15,8 @@ using sculpt::pi;
 void Album::conditions(const life::Life& life,int hour,bool green){
     if(!random)random=life.seed|1u;
     orb=green; dark=hour>=21||hour<7;
+    recallCatch=green&&(life.m[1].recall("借到绿球",life.now)>.11f||
+                       life.m[0].recall("找到绿球",life.now)>.11f);
     affection=std::clamp(.53f*life.bond[life::Closeness]+.47f*life.bond[life::Trust]-
                          .57f*life.bond[life::Friction],0.f,1.f);
     for(int i:{0,1}){
@@ -94,12 +96,16 @@ void blend(Pose& p,const Pose& q,float w){
 }
 void guide(OrbPoint& ball,const OrbPoint& hand,float w){
     if(w<=0)return;
-    float arch=step(-(ball.x*hand.x+ball.y*hand.y+ball.z*hand.z),-.58f,1.f);
+    const float across=step(-(ball.x*hand.x+ball.y*hand.y+ball.z*hand.z),-1.f,1.3f);
+    const float behind=step(-ball.z,0,.96f);
+    const float arch=across+behind*(1-across);
     // Crossing the centre line takes the high route around the plum.
+    const float height=std::max(.28f,1.14f-.5f*(ball.y+hand.y));
     ball.x+=w*(hand.x-ball.x);
-    ball.y+=w*(hand.y-ball.y)+4.8f*w*(1-w)*arch;
+    ball.y+=w*(hand.y-ball.y)+4*height*w*(1-w)*arch;
     ball.z+=w*(hand.z-ball.z);
-    ball.y=std::min(1.24f,ball.y);
+    const float crest=std::clamp((ball.y-1.08f)/.32f,0.f,1.f);
+    ball.y=std::min(ball.y,1.40f)-.16f*crest*crest;
 }
 
 namespace {
@@ -109,10 +115,24 @@ namespace {
 struct Phrase {
     float t,out;
     float breath,echo,wake;
+    unsigned seed=0;
     float land(float start,float end)const{return step(t,start,end);}
     float arc(float a,float b,float c)const{return bump(t,a,b,c);}
     float dream(float period,float at,float attack,float fade)const{
-        return bump(std::fmod(t,period),at,at+attack,at+attack+fade);
+        // Keep the first settling phrase. Then separate dreams with
+        // quiet, unequal breathing intervals. All limbs share the same
+        // interval, even if sampled in a different render order.
+        float local=t;
+        if(t>=period){
+            float elapsed=t-period;
+            float span=period+12.f;
+            unsigned n=unsigned(elapsed/span);
+            unsigned k=seed^(0x9e3779b9u*(n+1));
+            k^=k>>16;k*=0x7feb352du;k^=k>>15;
+            if((k%5u)==0u)return 0;
+            local=std::fmod(elapsed,span)-5.f-5.f*float((k>>12)&255)/255.f;
+        }
+        return bump(local,at,at+attack,at+attack+fade)*(1-step(out,0,.36f));
     }
     Phrase(float time,float exit):t(time),out(exit){
         breath=std::sin(1.38f*t+.16f*std::sin(.56f*t));
@@ -400,12 +420,15 @@ void together(Action& a,Style style,const Phrase& c){
 // sleep speed the linear combination is sufficient for support queries and
 // avoids re-running normal deformation for 13k vertices on every logic tick.
 struct Node {
-    sculpt::V neutral,lag,lift,plant,rub,dab;
+    sculpt::V neutral,lag,lift,plant,spread,rub,dab;
+    float cushion=0;
 };
 std::vector<Node> cage(bool little){
     Mesh mesh=little?makeOctopus():makeBody();
     std::vector<Node> points;
-    const size_t stride=little?23:19;
+    // Avoid repeating the same longitude on neighbouring rings. The little
+    // one's narrow, mobile pads need denser samples than a smooth flank.
+    const size_t stride=little?5:13;
     auto read=[&](size_t j){
         const auto& v=mesh.vertices[j];
         return sculpt::V{v.x,v.y,v.z};
@@ -421,6 +444,18 @@ std::vector<Node> cage(bool little){
         Pose p;p.lag=1;record(p,&Node::lag);
         p={};p.tapLeft=p.tapRight=1;record(p,&Node::lift);
         p.tapLeft=p.tapRight=-1;record(p,&Node::plant);
+        // The foot stops descending at .36 pressure but keeps spreading.
+        // Capture those two displacements separately from the native rig.
+        p.tapLeft=p.tapRight=-.36f;record(p,&Node::spread);
+        p.tapLeft=p.tapRight=-.18f;shapeOctopus(mesh,p,0,0);
+        for(size_t i=0;i<points.size();i++){
+            auto& node=points[i];
+            node.spread=(node.plant-node.spread)/.64f;
+            node.plant=node.plant-node.spread;
+            // Halfway down, the elastic underside is already bearing
+            // some weight. Measure that compression on the real pad.
+            node.cushion=read(i*stride).y-node.neutral.y-.5f*node.plant.y-.18f*node.spread.y;
+        }
         p={};p.rub=-1;record(p,&Node::rub);p.dab=1;record(p,&Node::dab);
         p={};p.rub=1;
         for(auto channel:{&Node::rub,&Node::dab}){
@@ -429,30 +464,46 @@ std::vector<Node> cage(bool little){
                 points[i].*channel=read(i*stride)-points[i].neutral;
             p.dab=1;
         }
-    }else points.push_back({read(mesh.vertices.size()-1),{},{},{},{},{}});
+    }else points.push_back({read(mesh.vertices.size()-1),{},{},{},{},{},{}});
     return points;
+}
+const std::vector<Node>& surface(bool little){
+    if(little){static const auto octopus=cage(true);return octopus;}
+    static const auto fruit=cage(false);return fruit;
 }
 struct Footprint {
     float bottom=1,top=-1,left=1,right=-1;
     static constexpr int n=17;
     std::array<float,n> edge;
     static float slope(int i){float x=(i-8)*.125f;return x*(.88f+x*x);}
+    float bound(bool room,float height)const{
+        // Reserve an antialiased edge in physical pixels, even on the
+        // smallest independent actor window. The loft has no such window.
+        float limit=room?.655f:std::min(.78f,.81f-1.5f/height);
+        return std::max(limit,.5f*(right-left)+.001f);
+    }
     Footprint(const Pose& p,bool little,bool pair=true,Bearing* check=nullptr){
-        static const auto fruit=cage(false);
-        auto body=&fruit;
-        if(little){static const auto octopus=cage(true);body=&octopus;}
         const float cy=std::cos(p.yaw),sy=std::sin(p.yaw);
         const float cp=std::cos(p.pitch),sp=std::sin(p.pitch);
         const float cr=std::cos(p.roll),sr=std::sin(p.roll);
         const float ct=std::cos(p.wallTurn),st=std::sin(p.wallTurn);
         const float wide=1/std::sqrt(1+p.stretch);
+        const float free=1-std::abs(p.rub);
+        const float tap[]={p.tapLeft*free,p.tapRight*free};
+        const float plant[]={step(-tap[0],0,.36f),step(-tap[1],0,.36f)};
         float nx[n],ny[n];
         for(int j=0;j<n;++j){edge[j]=-8;nx[j]=little?-1:1;ny[j]=nx[j]*slope(j);}
-        for(auto& node:*body){
+        for(auto& node:surface(little)){
             auto v=node.neutral;
             if(little&&v.y<.2f){
-                float tap=(v.x<0?p.tapLeft:p.tapRight)*(1-std::abs(p.rub));
-                v=v+node.lag*p.lag+(tap>=0?node.lift*tap:node.plant*step(-tap,0,.36f));
+                const int side=v.x<0?0:1;
+                v=v+node.lag*p.lag;
+                if(tap[side]>=0)v=v+node.lift*tap[side];
+                else{
+                    float w=plant[side];
+                    v=v+node.plant*w-node.spread*tap[side];
+                    v.y+=4*w*(1-w)*node.cushion;
+                }
                 if(v.x*p.rub>0)v=v+node.rub*std::abs(p.rub)+(node.dab-node.rub)*p.dab;
             }
             float x0=v.x*cy+v.z*sy,y0=v.y*cp+(v.z*cy-v.x*sy)*sp;
@@ -477,6 +528,29 @@ struct Footprint {
         }
     }
 };
+
+// Maximum combined travel toward each other, in the same units as the
+// actor centres. A small allowance covers the unsampled skin between nodes.
+float clearance(const Footprint& f,const Footprint& g,const Stage& s,float p,float z){
+    float touch=s.h+s.k;
+    float dy=p*s.h+s.pRise-z*s.k-s.zRise;
+    for(int j=0;j<f.n;++j)
+        touch=std::min(touch,s.h*f.edge[j]+s.k*g.edge[j]+f.slope(j)*dy);
+    return s.apart-touch-.002f*(s.h+s.k);
+}
+
+void placePair(Pose& p,Pose& z,const Footprint& f,const Footprint& g,
+               const Stage& s,float gap,float preferred){
+    // Either guest can run out of room, including while moving away
+    // from a much larger neighbour. Transfer the unsatisfied distance
+    // before clamping the other guest. All three moves are in pixels.
+    const float h=s.h,k=s.k,bp=f.bound(s.room,h),bz=g.bound(s.room,k);
+    const float low=(-bp-f.left)*h,high=(bp-f.right)*h;
+    const float dx=std::clamp(preferred,low,high);
+    const float dz=std::clamp(gap-dx,(-bz+g.right)*k,(bz+g.left)*k);
+    p.sway=std::clamp(gap-dz,low,high)/h;
+    z.sway=-dz/(k*(1-z.tuck));
+}
 
 void reflect(Pose& p){
     p.yaw=-p.yaw;p.roll=-p.roll;p.sway=-p.sway;p.bend=-p.bend;
@@ -521,6 +595,49 @@ void prepare(Pose& p,bool little,bool duo,const Phrase& c,float arrive){
 }
 } // namespace
 
+void separate(Pose& p,Pose& z,int side,const Stage& stage,float weight){
+    // Blending two safe endpoint poses needn't give a safe intermediate
+    // silhouette. Use the final roll and pad positions, in canonical order.
+    Pose a=p,b=z;
+    if(side<0){reflect(a);reflect(b);}
+    Footprint f(a,false),g(b,true);
+    float gap=a.sway*stage.h-b.sway*(1-b.tuck)*stage.k;
+    float dy=stage.room?-f.bottom:a.lift;
+    float dz=stage.room?-g.bottom:b.lift*(1-b.tuck);
+    float excess=gap-clearance(f,g,stage,dy,dz);
+    if(excess<=0)return;
+    placePair(a,b,f,g,stage,gap-excess,a.sway*stage.h-.6f*excess);
+    p.sway+=weight*(side*a.sway-p.sway);
+    z.sway+=weight*(side*b.sway-z.sway);
+}
+
+void clearHand(OrbPoint& ball,const Pose& p,float weight){
+    if(weight<=0)return;
+    using namespace sculpt;
+    // The shader translates the satellite less than the plum. Query the
+    // support plane in their common deformed space, about the plum's centre.
+    V hand{ball.x-1.48f*p.sway+.5f*p.bend,ball.y+.25f*p.stretch,ball.z};
+    V n=unit(hand);
+    const float sy=1+p.stretch,sx=1/std::sqrt(sy);
+    auto local=[&](V axis){
+        return rotateY(rotateX(rotateZ(axis,-p.roll),p.pitch),-p.yaw);
+    };
+    const V axis=local({n.x*sx,n.y*sy+n.x*p.bend,n.z*sx});
+    const V up=local({0,1,0});
+    float reach=0;
+    for(auto& point:surface(false)){
+        float y=dot(point.neutral,up);
+        reach=std::max(reach,dot(point.neutral,axis)+.5f*p.bend*n.x*y*y);
+    }
+    const float missing=reach+orbRadius*(1+p.orbPulse)-length(hand);
+    if(missing<=0)return;
+    // Favour depth at the cheek. A horizontal correction alone would
+    // make the orbital hand slide across the eyes during a slow roll.
+    V push{n.x,n.y,(1+4*step(weight,.7f,1.f))*n.z};
+    push=push*(missing*step(weight,0,.16f)/dot(push,n));
+    ball.x+=push.x;ball.y+=push.y;ball.z+=push.z;
+}
+
 Bearing bearing(const Pose& p,bool little){
     Bearing result;
     Footprint f(p,little,false);
@@ -530,15 +647,35 @@ Bearing bearing(const Pose& p,bool little){
     return result;
 }
 
+void keepSeat(Pose& p,const Pose& previous,bool little,float height){
+    // Recheck the footprint after a wake gesture. A planted pad spreads
+    // outside the tilted head even when its centre hasn't moved at all.
+    Footprint before(previous,little,false),after(p,little,false);
+    float y=before.bottom+previous.lift*(1-previous.tuck);
+    p.lift=(y-after.bottom)/(1-p.tuck);
+    float limit=after.bound(false,height);
+    p.sway=std::clamp(p.sway,(-limit-after.left)/(1-p.tuck),(limit-after.right)/(1-p.tuck));
+}
+
 Duet sample(Style style,float seconds,float leaving,int side,const Stage& s){
     const bool duo=style>=Foreheads;
     const bool fruit=duo||style<Fan,octo=style>=Fan;
     Phrase c(seconds,leaving);
+    c.seed=s.dreamSeed;
     Action a;
     if(duo)together(a,style,c);
     else if(fruit)pruneSolo(a,style,c);
     else zySolo(a,style,c);
     Pose& p=a.p;Pose& z=a.z;
+    if(s.recallCatch){
+        // A single replay of the last catch. Pose first, then solve
+        // both bearing surfaces and all contact offsets as usual.
+        float at=19.f+float(s.dreamSeed%431)*.01f;
+        float catchIt=c.arc(at,at+.31f,at+1.18f)*(1-step(leaving,0,.42f));
+        float answer=c.arc(at+.24f,at+.56f,at+1.36f)*(1-step(leaving,0,.4f));
+        if(octo){z.tapLeft+=.43f*catchIt;z.tapRight+=.23f*answer;z.lag+=.22f*answer;}
+        if(fruit){p.stretch-=.036f*answer;p.bend+=.028f*catchIt;a.hy+=.053f*catchIt;}
+    }
     const float part=1-step(leaving,.02f,.77f);
     const bool lead=style==Spoons||style==Shoulder||style==Foreheads||
                     style==Cradle||style==Somersault||style==Moon;
@@ -552,40 +689,44 @@ Duet sample(Style style,float seconds,float leaving,int side,const Stage& s){
     const float h=s.h,k=s.k;
     // Solve supports before the lean. The standing window origin stays put
     // even when the contact moves from the feet to a cheek or the crown.
-    auto sit=[&](Pose& body,const Footprint& footprint,float seat,float delay){
+    auto sit=[&](Pose& body,const Footprint& footprint,float seat,float delay,bool little){
         float up=seat*c.land(.44f+delay,1.18f+delay)+.063f*c.arc(.48f+delay,1.13f+delay,1.82f+delay);
         // Lower the bearing surface on each exhale; take the load off
         // before the pillow folds away. The room uses the mattress itself.
         const float unload=1-step(leaving,.08f,.67f);
-        up=(up-.009f*c.land(1.52f,2.36f)*std::max(0.f,-c.breath))*unload;
+        const float exhale=step(-(little?c.echo:c.breath),0.f,1.f);
+        up=(up-.009f*c.land(1.52f,2.36f)*exhale)*unload;
         float rise=s.room?0:std::min(up,1.415f-footprint.top+footprint.bottom);
         body.lift=(rise-footprint.bottom)/(1-body.tuck);
-        const float bound=std::max(s.room?.655f:.780f,.5f*(footprint.right-footprint.left)+.001f);
+        const float bound=footprint.bound(s.room,little?k:h);
         body.sway=std::clamp(body.sway,-bound-footprint.left,bound-footprint.right);
         return rise-footprint.bottom;
     };
     float P=0,Z=0,highZ=0;
     if(duo){
         Footprint f(p,false),g(z,true);
-        P=sit(p,f,a.seatP,lead?.27f:0);Z=sit(z,g,a.seatZ,lead?0:.27f);
-        highZ=(g.top+Z)*k+s.zRise;
-        float touch=h+k;
-        for(int j=0;j<f.n;++j){
-            const float reach=h*f.edge[j]+k*g.edge[j]+f.slope(j)*(P*h+s.pRise-Z*k-s.zRise);
-            touch=std::min(touch,reach);
+        // At extreme relative sizes both windows can reach their outside
+        // edges. Gather just the surplus skirt instead of clipping a pad.
+        if(!s.room){
+            float excess=(f.right-f.left-f.bound(false,h))*h+
+                         (g.right-g.left-g.bound(false,k))*k-s.apart+.002f*(h+k);
+            if(excess>0){
+                z.tuck+=(1-z.tuck)*std::min(.08f,excess/((g.right-g.left)*k));
+                g=Footprint(z,true);
+            }
         }
+        P=sit(p,f,a.seatP,lead?.27f:0,false);Z=sit(z,g,a.seatZ,lead?0:.27f,true);
+        highZ=(g.top+Z)*k+s.zRise;
         // Let the bodies just kiss at their closest support plane. Do not
         // pull them through one another when the requested gap is narrow.
-        float missing=s.apart-touch+.009f*std::min(h,k);
+        float missing=clearance(f,g,s,P,Z);
         float gap=missing>0?missing*move*a.draw:missing;
-        float bound=std::max(s.room?.656f:.781f,.5f*(g.right-g.left)+.001f);
-        float pMax=(bound-f.right)*h,zMax=(bound+g.left)*k;
-        float dx=std::min(gap*a.bias,pMax),dz=std::min(gap-dx,zMax);
-        p.sway=std::clamp((gap-dz)/h,-bound-f.left,bound-f.right);
-        z.sway=std::clamp(-dz/k,-bound-g.left,bound-g.right);
-    }else if(fruit)P=sit(p,Footprint(p,false,false),a.seatP,0);
-    else Z=sit(z,Footprint(z,true,false),a.seatZ,0);
-    z.sway/=1-z.tuck;
+        placePair(p,z,f,g,s,gap,gap*a.bias);
+    }else if(fruit)P=sit(p,Footprint(p,false,false),a.seatP,0,false);
+    else {
+        Z=sit(z,Footprint(z,true,false),a.seatZ,0,true);
+        z.sway/=1-z.tuck;
+    }
     OrbPoint dest{};
     float reach=0;
     if(fruit){
@@ -603,14 +744,17 @@ Duet sample(Style style,float seconds,float leaving,int side,const Stage& s){
         }
         float take=c.land(.37f,1.86f);
         // First approach the exposed edge, then follow the body downwards.
-        x=x*take+(1-take)*(x<0?-.49f:.49f);
-        y=y*take+(1-take)*.82f;
+        // A hand crossing the centre during the approach (notably the
+        // headstand wobble) must not switch sides in a single frame.
+        float edge=2*step(x,-.21f,.21f)-1;
+        x=x*take+(1-take)*.49f*edge;
+        y=y*take+(1-take)*(.82f+.15f*(1-edge*edge));
         float range=s.room?.53f:.666f;
         dest.x=2*std::clamp(x,-range,range)-.52f*p.sway-p.bend;
         dest.y=2*std::clamp(y-.5f,-.335f,.756f)-2*p.lift-1.25f*p.stretch;
         dest.z=2*a.hz;
         p.orbPulse=-.09f+.038f*c.breath+.061f*tap;
-        reach=c.land(.05f,1.37f)*(1-step(leaving,.18f,.87f));
+        reach=c.land(.05f,1.37f)*(1-step(leaving,.02f,.92f));
     }
     if(side<0){reflect(p);reflect(z);dest.x=-dest.x;}
     return {p,z,dest,reach};
@@ -623,14 +767,15 @@ void Loft::choose(const life::Life& life,int hour,int i,bool together){
 }
 void Loft::settle(Pose& pose,int actor,float seconds,float left,float otherAge,float otherLeft,
                   int side,float apart,float weight){
-    Stage stage{54,45,apart,0,0,true};
+    Stage stage{54,45,apart,0,0,true,album.recallCatch,album.random};
     float overlap=std::min(seconds,otherAge);
     float remain=std::min(left,otherLeft);
     float together=pair?step(overlap,0,2.44f)*step(remain,0,1.62f):0;
     // The first sleeper never replays the approach, yawn, or opening of
     // the eyes. Slide into the duet over the newcomer's settling gesture.
     Duet single;
-    if(solo[actor])single=sample(solo[actor],seconds,std::max(0.f,.92f-left),actor?-side:side,stage);
+    if(solo[actor]&&together<1)
+        single=sample(solo[actor],seconds,std::max(0.f,.92f-left),actor?-side:side,stage);
     Pose& target=actor?single.z:single.p;
     if(!solo[actor])target=pose;
     if(together>0){
@@ -640,6 +785,22 @@ void Loft::settle(Pose& pose,int actor,float seconds,float left,float otherAge,f
         single.hand.y+=together*(both.hand.y-single.hand.y);
         single.hand.z+=together*(both.hand.z-single.hand.z);
         single.reach+=together*(1-single.reach);
+        if(together<1){
+            // An intermediate roll can be wider than either endpoint.
+            // Reconstruct the same two silhouettes for both calls, even
+            // when one guest has been asleep much longer than the other.
+            Pose peer;
+            if(solo[1-actor]){
+                auto other=sample(solo[1-actor],otherAge,std::max(0.f,.92f-otherLeft),
+                                  actor?side:-side,stage);
+                peer=actor?other.p:other.z;
+            }
+            blend(peer,actor?both.p:both.z,together);
+            Pose p=actor?peer:target,z=actor?target:peer;
+            separate(p,z,side,stage,step(together,0,.12f));
+            if(!actor)single.hand.x+=1.48f*(p.sway-target.sway);
+            target.sway=actor?z.sway:p.sway;
+        }
     }
     if(!actor){hand=single.hand;reach=weight*single.reach;}
     blend(pose,target,weight);
@@ -651,5 +812,6 @@ void Loft::settle(Pose& pose,int actor,float seconds,float left,float otherAge,f
         const float grounded=-f.bottom/(1-pose.tuck);
         pose.lift+=weight*(grounded-pose.lift);
     }
+    if(!actor)clearHand(hand,pose,reach);
 }
 } // namespace prune::slumber

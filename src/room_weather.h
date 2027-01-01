@@ -595,7 +595,7 @@ inline void meteor(Mesh& m,const Pane& p,const State& s,float a,WeatherCue aim){
     V prev{};
     auto distance=[](float u){return 26.f+11.f*u;};
     for(int j=0;j<=17;++j){
-        auto tail=weatherCue(s,.033*j);
+        auto tail=paneCue(s,p.round,(p.round?.021:.033)*j);
         float f=1-j/17.f,r=1.78f*f*f+.09f;
         V o=p.outside(tail.u*p.w,tail.v*p.h,distance(tail.u));
         V axis=j?unit(o-prev):unit({1,-.89f,0});
@@ -640,7 +640,7 @@ inline void evening(Mesh& m,const Pane& p,const State& s,float power){
             }else m.ellipsoid(p.outside(x,y,148),{r,r,r},{0xffedd5u,a,Glow},{},8,4);
         }
     }
-    auto aim=weatherCue(s);
+    auto aim=paneCue(s,p.round);
     float x=aim.u*p.w,y=aim.v*p.h;
     float a=power*aim.strength;
     if(s.weather==Shooting)meteor(m,p,s,a,aim);

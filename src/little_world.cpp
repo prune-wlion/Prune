@@ -43,8 +43,8 @@ int toy(const State& s,float x,float y){
     float best=11;int index=-1;
     for(int j=0;j<ToyCount;++j){
         if(s.pet[0].toy==j||s.pet[1].toy==j)continue;
-        auto p=toyHome(s,j);int anchor=toyStorage(j);
-        p=NestCamera(s).project(p.x,p.y+412-s.furniture[anchor].y(),space::rackDepth(j));
+        auto p=toyHome(s,j);int anchor=toyStorage(s,j);
+        p=NestCamera(s).project(p.x,p.y+412-s.furniture[anchor].y(),space::rackDepth(s,j));
         float d=std::hypot(p.x-x,p.y-y);
         if(d<best){best=d;index=j;}
     }
@@ -84,13 +84,55 @@ bool Engine::init(HWND parent,Renderer& renderer,life::Life& context,bool verify
     n.cancel=[this]{pointerRelease();};n.moved=[this]{save();};n.wake=wake;
     return true;
 }
-void Engine::save(){if(enabled&&storage.writable()){if(!storage.save(s,*lives))tell(storage.status());timeSave=s.time+45;}}
+void Engine::save(){
+    if(!enabled||!storage.writable())return;
+    if(backOutside){
+        auto stored=s;
+        for(int i:{0,1})if(backOutside&(1u<<i))stored.pet[i].site=Desktop;
+        if(!storage.save(stored,*lives))tell(storage.status());
+    }else if(!storage.save(s,*lives))tell(storage.status());
+    timeSave=s.time+45;
+}
+void Engine::shelter(bool on){
+    if(!enabled||sheltered==on)return;
+    sheltered=on;n.dirty=true;
+    if(!on){
+        // Use the ordinary walking and door motors to leave, one at a time.
+        leaveAt=s.time+2.4;
+        clockAt=0;
+        return;
+    }
+    if(n.hwnd&&GetCapture()==n.hwnd)ReleaseCapture();
+    if(n.shortcutReady){
+        if(!test)UnregisterHotKey(n.hwnd,208);
+        n.shortcutReady=false;n.hotkey=-1;
+    }
+    pointerRelease();endGreet();
+    if(panel.shown)setPage(House);
+    manual=0;s.invitation=s.inviter=0;s.inviteTime=0;
+    openDoor=n.edgeReach=0;n.peeking=false;
+    n.yawRate=n.pitchRate=0;
+    for(int i:{0,1}){
+        auto& a=s.pet[i];
+        if(a.site==Desktop||a.site==Returning||a.site==Leaving)backOutside|=1u<<i;
+        a.intent=0;pending[i]=-1;transit.route[i].reset();
+        if(a.site==Inside)continue; // keep the real bed, toy and sleep pose
+        // No desktop path is safe over a foreground game. Transfer off-camera
+        // to two collision-tested points on the shared rug, with no visit event.
+        auto foot=space::landing(s,i,{i?250.f:177.f,space::aisle});
+        a.site=Inside;a.x=foot.x;a.depth=foot.y;a.y=floorY(2);a.worldY=412;
+        a.action=Idle;a.pose={};a.phase=a.weight=0;
+        a.play=a.toy=a.furniture=-1;a.toyScale=0;
+        response[i]={};touch[i]=0;
+    }
+}
 void Engine::close(){
     if(!enabled)return;
     save();pendant.close();petals.close();n.close();enabled=false;
 }
 void Engine::reset(){
-    if(!enabled)return;
+    if(!enabled||sheltered)return;
+    backOutside=0;
     pointerRelease();pending[0]=pending[1]=-1;
     for(int i:{0,1}){s.pet[i].site=Desktop;s.pet[i].intent=0;transit.route[i].reset();}
     manual=0;
@@ -103,9 +145,14 @@ void Engine::setPage(int p){
 }
 void Engine::tell(wstring word,float d){toast=std::move(word);toastUntil=s.time+d;n.dirty=true;}
 void Engine::go(int mask,bool inside){
+    if(sheltered)return;
+    backOutside&=~unsigned(mask);
     for(int i:{0,1})if(mask&(1<<i)){
         auto& a=s.pet[i];
-        if(inside?(a.site==Desktop||a.site==Leaving):a.site==Inside){
+        if(a.site==Leaving){
+            // Still on room supports. Retrace the pull in the same motor.
+            transit.route[i].recall=inside;
+        }else if(inside?a.site==Desktop:a.site==Inside){
             a.intent=inside?1:-1;manual|=1<<i;
         }
     }
@@ -147,7 +194,7 @@ bool Engine::startGreet(int id,bool forced){
     for(auto& route:transit.route)if(route.atEdge())return false;
     for(int i:{0,1})if((mask&(1<<i))&&s.pet[i].site!=Inside)return false;
     auto& g=greeting;
-    g.id=id;g.forced=forced;g.waiting=0;g.age=0;g.swing=n.edgeReach=0;
+    g.look={};g.id=id;g.forced=forced;g.waiting=0;g.age=0;g.swing=n.edgeReach=0;
     pinkDoor=mask==2||zyFirst(id); // first to peek in each duet
     int dip=mask==3?std::max(n.residentDip[0],n.residentDip[1]):n.residentDip[mask-1];
     n.leaf=n.doorAt(mask!=1,MulDiv(dip,n.screen.dpi,96));
@@ -196,6 +243,15 @@ void Engine::greet(float dt){
         life.holdDoor(i);
     }
     g.age+=dt;
+    POINT mouse{};
+    if(!test&&n.leaf.rise>0&&GetCursorPos(&mouse)){
+        const auto& door=n.leaf;
+        const float xx=(mouse.x-door.edge)*door.out/door.rise-.25f;
+        const float yy=(door.base-mouse.y)/door.rise-.53f;
+        g.look.sample(g.age,std::hypot(xx,yy),yy*2,dt);
+        // A meeting of eyes makes the visitor linger for a moment.
+        if(g.age>1.95f&&g.age<4.7f)g.age-=.24f*g.look.attention*dt;
+    }
     if(g.age>=7.2f){
         if(!g.forced)for(int i:{0,1})if(mask&(1<<i))
             lives->remember(i,mask==3?"一起从门口探头":"打开小门看了看",2,.028f);
@@ -207,13 +263,18 @@ void Engine::greet(float dt){
 }
 void Engine::tick(float dt,Monitor m,bool focused,bool busy,bool full,bool automatic,bool pause){
     if(!enabled)return;
+    if(sheltered){
+        halt=muted=true;s.fullscreen=true;s.roomObscured=true;
+        s.autonomous=false;s.busy=true;
+        return;
+    }
     halt=pause;
     if(!halt)s.time+=dt;
     if(!toast.empty()&&s.time>=toastUntil){toast.clear();n.dirty=true;}
     s.focus=focused;
     s.fullscreen=full;
-    s.busy=busy;
-    s.autonomous=automatic&&!pause;
+    s.busy=busy||backOutside!=0;
+    s.autonomous=automatic&&!pause&&!backOutside;
     if(s.time>=clockAt){
         auto oldPhase=s.phase;
         if(!test||clockAt==0)clock.read(s);
@@ -222,6 +283,7 @@ void Engine::tick(float dt,Monitor m,bool focused,bool busy,bool full,bool autom
         clockAt=s.time+15;
     }
     s.open=n.drawer.level==2;
+    s.roomObscured=!n.revealed||n.drawer.moving(s)||n.view!=2||page!=House||panel.visible();
     muted=s.prefs.fullscreen&&full;
     if(panel.size.advance(std::clamp(dt,0.f,.032f))){
         n.dirty=panel.stale=panel.contentsDirty=true;
@@ -232,6 +294,13 @@ void Engine::tick(float dt,Monitor m,bool focused,bool busy,bool full,bool autom
         if(panel.shown)setPage(House);
     }
     if(pause||muted){endGreet();return;}
+    if(backOutside&&!busy&&!focused&&!full&&s.time>=leaveAt&&!n.drawer.moving(s)&&!n.bodyDrag){
+        // A new drag or command overrides an automatic post-game departure.
+        int i=(backOutside&2)?1:0;
+        backOutside&=~(1u<<i);
+        if(s.pet[i].site==Inside&&!s.pet[i].intent)go(1<<i,false);
+        leaveAt=s.time+1.6;
+    }
     for(float& f:touch)f=std::max(0.f,f-dt);
     simulation+=dt;
     if(n.drawer.level||n.drawer.moving(s)||simulation>=.15||s.invitation||manual){
@@ -272,20 +341,25 @@ void Engine::advance(float dt,int i,Placement& p,int dip,Monitor m,terrain::Ride
     transit.advance(i,s,n,dt,p,dip,m,r,data,g,o);
     if(a.site!=previous){
         if(a.site==Inside||a.site==Desktop)timeSave=s.time+1;
-        if(a.site==Inside){
+        if(a.site==Inside&&previous!=Leaving){
             response[i]={};response[i].arrive=.46f;
         }
         if(a.site==Inside&&pending[i]>=0){
             int f=pending[i];pending[i]=-1;
             life.use(s,i,f>=FurnCount?-1:f,f>=FurnCount?f-FurnCount:-1);
         }
-        if(a.site==Inside&&s.pet[1-i].site==Inside&&s.pet[i].visits<=1)
+        if(a.site==Inside&&previous!=Leaving&&s.pet[1-i].site==Inside&&s.pet[i].visits<=1)
             s.emit(Together,3,L"第一次一起回家",L"两个脚步声，先后停在同一扇门前。");
         n.dirty=true;
     }
 }
 void Engine::present(float dt){
     if(!enabled)return;
+    if(sheltered){
+        n.update(0,true,false,0);
+        pendant.hide();petals.tick(n,0,true);
+        return;
+    }
     const bool active=n.drawer.level||n.drawer.moving(s)||hidden(0)||hidden(1)||s.weather!=Clear||s.weatherPower>.01f;
     if(!halt&&!muted)react(dt);
     if(panel.tick(dt))n.dirty=true;
@@ -300,6 +374,12 @@ void Engine::present(float dt){
         }
         if(a.site==Entering&&!j.dropped){
             owner=i;target=j.swing;passing=tracked=true;
+            break;
+        }
+        // The follower can have already taken its turn this frame when
+        // the other pet reaches Inside. Preserve the last shared angle.
+        if(a.site==Approach&&j.queued&&j.courtesy>0&&s.pet[1-i].site==Inside){
+            owner=i;target=j.courtesy;passing=tracked=true;
             break;
         }
         if(n.view&&(a.site==Returning||(a.site==Leaving&&(j.stage==Journey::Unlatch||j.swing>0)))){
@@ -412,7 +492,7 @@ bool Engine::drop(int i,int px,int py,int cx,int cy,int height){
     int k=toy(s,x,y);
     pending[i]=k>=0?FurnCount+k:furnishing(s,x,y);
     auto& j=transit.route[i];j.reset();j.dropped=true;j.raise=true;
-    int place=pending[i]>=FurnCount?toyStorage(k):pending[i];
+    int place=pending[i]>=FurnCount?toyStorage(s,k):pending[i];
     NestCamera cam(s);
     auto floor=cam.floor(x,y);
     float depth=place>=0?anchorDepth(place):std::clamp(floor.y,-158.f,151.f);
@@ -439,6 +519,7 @@ bool Engine::drop(int i,int px,int py,int cx,int cy,int height){
     n.dirty=true;return true;
 }
 void Engine::press(Pointer what,float x,float y){
+    if(sheltered)return;
     if(what==Dismiss||what==Shortcut){
         pointerRelease();
         if(what==Dismiss&&panel.shown){setPage(House);return;}
@@ -511,13 +592,14 @@ void Engine::press(Pointer what,float x,float y){
 void Engine::react(float dt){
     for(int i:{0,1}){
         auto& r=response[i];auto& a=s.pet[i];
-        if(!hidden(i)){r={};continue;}
+        if(!hidden(i)){r={};ceiling[i]={};continue;}
         r.arrive=std::max(0.f,r.arrive-dt);
         auto pos=NestCamera(s).project(a.x,a.worldY-(i?25:28),a.depth);
         float dx=n.cursor.x-pos.x,dy=pos.y-n.cursor.y;
         bool watching=n.view==2&&!n.drawer.moving(s)&&!panel.visible()&&page==House&&
             a.action!=Sleep&&a.action!=Travel&&a.action!=Stride&&a.toy<0&&a.site==Inside;
         float close=watching?smooth((189-std::hypot(dx,dy))/131.f)*smooth(float(1.8+n.cursorAt-s.time)):0.f;
+        ceiling[i].sample(s,i,dt,close,watching&&!n.turning()&&touch[i]<=0&&!notice.watching(i,s));
         auto damp=[dt](float& value,float goal,float hz){value+=(goal-value)*(1-std::exp(-dt*hz));};
         damp(r.attention,close,i?14:9);
         damp(r.lookX,close*std::clamp(dx/60,-1.f,1.f),i?13:9);
@@ -578,7 +660,10 @@ NestActor Engine::body(int i,Pose& b){
     if(a.site==Inside&&a.toy<0&&a.play<0&&touch[i]<=0&&
        (a.action==Idle||a.action==Wait||a.action==Lounge))
         lids=feelings[i].take.apply(i,b,hand);
-    if(touch[i]<=0)notice.look(s,i,b,lids);
+    if(touch[i]<=0){
+        notice.look(s,i,b,lids,&hand);
+        ceiling[i].apply(s,i,b,hand);
+    }
     stage.eyelids(i,lids);
     if(a.site==Inside)petals.pet[i].react(i,b,hand,a.toy>=0,a.action==Sleep);
     float depth=a.depth;
@@ -601,6 +686,12 @@ NestActor Engine::body(int i,Pose& b){
         // Undo the character shader's elastic offset while gripping it.
         const bool leaving=a.site==Leaving;
         float hold=leaving?smooth(j.t/.23f)*(1-smooth((j.t-.72f)/.27f)):1-smooth((j.t-.69f)/.29f);
+        if(!leaving&&j.courtesy>0){
+            // Stay on the handle through the nod, then tuck the ball back
+            // into the moving orbit before indoor control takes over.
+            float pass=j.courtesy/Journey::heldOpen*smooth((j.t-.51f)/.18f);
+            hold=std::max(hold,pass*(1-smooth((j.t-.77f)/.22f)));
+        }
         float wrap=leaving?1.f:smooth((j.t-.105f)/.26f);
         const auto contact=RoomDoor(leaving?j.landingX:j.fromX).knob(j.swing,wrap);
         float dx=contact.x-x,dz=contact.y-depth;
@@ -725,6 +816,7 @@ void Engine::drawHome(gd::Graphics& g){
             float u=std::clamp((greet.age-.7f)/5.8f,0.f,1.f);
             for(int i:{0,1})if((doorGroup(greet.id)+1)&(1<<i)){
                 auto track=doorPose(greet.id,i,u,d);
+                greet.look.play(track,i,d);
                 auto& b=pose[i];b=track.pose;
                 if(!i)b.lift-=main->floorGap(b);
                 const float rise=n.leaf.rise/n.scale,h=track.height*rise;

@@ -28,8 +28,8 @@ inline void transfer(const State& s,Person& p,int who){
     const float t=progress(p);
     const int slot=p.toy;
     const Point home=toyHome(s,slot);
-    const bool high=toyStorage(slot)==Shelf;
-    float x=home.x,y=home.y+412-s.furniture[toyStorage(slot)].y(),z=space::rackDepth(slot);
+    const bool high=toyStorage(s,slot)==Shelf;
+    float x=home.x,y=home.y+412-s.furniture[toyStorage(s,slot)].y(),z=space::rackDepth(s,slot);
     float load=0;
     const float sign=home.x>p.x?1.f:-1.f;
     if(!who){

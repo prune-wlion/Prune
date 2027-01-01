@@ -34,11 +34,14 @@ struct Actor {
     Take take;
     unsigned rng=0;
     std::uint64_t used=0;
-    float wait=.9f,reply=0;
+    float wait=.9f,reply=0,signal=0,retry=0;
+    int signalSide=1;
+    static bool facing(const Pose& self,const Pose& peer,int side);
+    void invite(Pose& pose,OrbPoint& orb)const;
     int family=-1;
     double memory=-1;
     unsigned draws=0;
     void tick(float dt,bool little,const life::Life&,bool allowed,int side,bool together,
-              bool sleepy,float phase,int hour,const Actor* other=nullptr);
+              bool sleepy,float phase,int hour,const Actor* other=nullptr,bool seen=true);
 };
 }

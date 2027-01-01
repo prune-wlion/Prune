@@ -30,4 +30,14 @@ inline WeatherCue weatherCue(const State& s,double lag=0){
     default:return {};
     }
 }
+// The star crosses the arch first. The porthole catches a shorter,
+// delayed glint. Sampling the same clock for trail and pupils keeps
+// reactions continuous across a camera turn.
+inline WeatherCue paneCue(const State& s,bool round,double lag=0){
+    if(!round||s.weather!=Shooting)return weatherCue(s,lag);
+    auto cue=weatherCue(s,lag+1.16);
+    cue.u=cue.u*.69f-.08f;cue.v=cue.v*.56f+.11f;
+    cue.strength*=.73f;
+    return cue;
+}
 } // namespace prune::world

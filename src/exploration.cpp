@@ -80,22 +80,30 @@ void Explorer::sense(double dt,const Ride& ride,const Graph& graph,int support,P
     if(!first&&(!dirty||rescan>0))return;
     rescan=.26;dirty=false;surveyed=true;
     from=source.hwnd;origin=source.generation;
-    if(first){opportunity=0;notice=0;}
+    if(first){opportunity=0;notice=0;rejected.clear();}
     std::vector<std::uint64_t> next;
+    std::vector<Exit> open;
     double nearest=1e10;
     for(const auto& step:graph.exits(support,here,ability)){
         const auto& dest=graph.surfaces[step.to];
+        if(!dest.hwnd||dest.retiring)continue;
         next.push_back(dest.generation);
-        if(first||cooldown>0||step.move!=Move::Jump||
-           std::find(reachable.begin(),reachable.end(),dest.generation)!=reachable.end())continue;
+        if(step.move!=Move::Jump&&step.move!=Move::Walk&&step.move!=Move::Corner)continue;
+        open.push_back({dest.hwnd,dest.generation,dest.kind,step.move});
+        if(first||cooldown>0||std::find(paths.begin(),paths.end(),open.back())!=paths.end())continue;
         double distance=std::abs(step.end.x-here.x)+.5*std::abs(step.end.y-here.y);
-        if(distance<nearest){nearest=distance;opportunity=dest.generation;}
+        if(distance<nearest){
+            nearest=distance;opportunity=dest.generation;connection=step.move;targetKind=dest.kind;
+        }
     }
     if(nearest<1e10){
-        notice=4.2;cooldown=8;++discoveries;
+        notice=4.2;cooldown=8;++discoveries;rejected.clear();
         delay=std::min(delay,.55);
     }
-    if(std::find(next.begin(),next.end(),opportunity)==next.end())notice=0;
+    if(std::none_of(open.begin(),open.end(),[&](const Exit& e){
+        return e.token==opportunity&&e.how==connection&&e.kind==targetKind;
+    }))notice=0;
+    paths.swap(open);
     reachable.swap(next);
 }
 
@@ -128,6 +136,11 @@ void Exploration::update(double dt,life::Life& lives,life::Context w,const Snaps
             a.gripLoad=std::min(1.,a.gripLoad+dt*(r.foot.kind==Kind::Under?1.35:1.)*
                 (r.routing()?.46:1.)/(4.3+5.6*m.needs[Energy]+2.2*drive));
         else a.gripLoad=std::max(0.,a.gripLoad-dt*.40);
+        if(i){
+            r.fatigue=a.gripLoad;
+            if(r.gripping()&&!r.routing()&&!manual&&!paused&&a.gripLoad>=.79&&a.gripLoad<1.)
+                a.delay=std::max(a.delay,dt+.11);
+        }
         if(r.bound&&r.gripping()&&!r.routing()&&!r.reroute&&!r.freefall&&
            ((paused&&!manual)||(!manual&&a.gripLoad>=1.)))r.release("收好触手，松开边沿");
         const bool expressive=!paused&&!w.busy&&m.node.id<0&&pet.motion.action()==Action::Idle&&
@@ -150,6 +163,7 @@ void Exploration::update(double dt,life::Life& lives,life::Context w,const Snaps
             r.cancel(pos);pos.center();r.reason="支撑异常 · 回到工作区";
         }
         if(r.arrived){
+            if(a.aim==Aim::Crossing&&a.connection==Move::Walk)r.returnLook=1.12;
             r.arrived=false;
             if(r.foot.owner){
                 a.seen.push_back({r.foot.owner,r.foot.generation,lives.now});
@@ -235,8 +249,8 @@ void Exploration::update(double dt,life::Life& lives,life::Context w,const Snaps
         }else if(q.glance>0)q.lookAway();
         // Wait to see whether the scout finds a foothold before crowding
         // the jump. Never wait indefinitely for a pet trying to get home.
-        if(i&&expressive&&p.inquiry.crossed&&p.foot.host&&p.foot.host==r.foot.host&&
-           !p.freefall&&p.age<4&&r.age<9&&p.goal.point.y<r.foot.point.y-.5*r.h)
+        if(expressive&&other.inquiry.crossed&&other.foot.host&&other.foot.host==r.foot.host&&
+           !other.freefall&&other.age<4&&r.age<9&&other.goal.point.y<r.foot.point.y-.5*r.h)
             a.delay=std::max(a.delay,.35);
         if(r.inquiry.t>0||r.inquiry.peek>0||r.inquiry.ack>0||r.inquiry.courtesy>0||r.perch>0)
             a.delay=std::max(a.delay,dt+.13);
@@ -255,54 +269,62 @@ void Exploration::relay(double dt,life::Life& lives,life::Context w,const Snapsh
                         const Graph& graph,const Options& o,bool active){
     using namespace life;
     pass.cooldown=std::max(0.,pass.cooldown-dt);
-    auto& lead=p.inquiry;auto& guest=z.inquiry;
     const bool offering=pass.phase==Passage::None;
+    auto asking=[](const Ride& scout){
+        const auto& q=scout.inquiry;
+        return q.crossed&&q.t>=.76&&q.t<=1.13&&q.fade>=.99;
+    };
+    const int li=offering?(asking(z)&&(!asking(p)||z.y<p.y)?1:0):pass.leader;
+    const int gi=1-li;
+    auto& scout=(*this)[li];auto& follower=(*this)[gi];
+    auto& lead=scout.inquiry;auto& guest=follower.inquiry;
     if(offering&&(!lead.crossed||lead.t<.76||lead.t>1.13||lead.fade<.99))return;
     const bool ready=active&&o.enabled&&o.autonomous&&w.both&&w.green&&!w.reserved&&
         !w.focus&&!w.busy&&w.f.scene==Friendship::Free&&!lives.link.active()&&
-        !w.p.wantsSleep()&&!w.z.wantsSleep()&&!w.p.pos.dragging()&&!w.z.pos.dragging()&&
+        !w[li].wantsSleep()&&!w[gi].wantsSleep()&&!w[li].pos.dragging()&&!w[gi].pos.dragging()&&
         lives.m[0].node.id<0&&lives.m[1].node.id<0&&lives.activity<.68f&&
-        p.bound&&z.bound&&!p.flight()&&!p.routing()&&!p.reroute&&!z.freefall&&
-        lead.courtesy<=0&&guest.courtesy<=0&&guest.peek<=0&&p.foot.host&&p.foot.kind==Kind::Shelf&&
-        p.surface>=0&&p.surface<int(graph.surfaces.size());
+        scout.bound&&follower.bound&&!scout.flight()&&!scout.routing()&&!scout.reroute&&!follower.freefall&&
+        lead.courtesy<=0&&guest.courtesy<=0&&guest.peek<=0&&scout.foot.host&&scout.foot.kind==Kind::Shelf&&
+        scout.surface>=0&&scout.surface<int(graph.surfaces.size());
     if(offering){
         lead.crossed=false;
-        if(!ready||pass.cooldown>0||z.foot.host!=p.foot.host||
-           (z.foot.kind!=Kind::Shelf&&!vertical(z.foot.kind))||
-           z.foot.owner==p.foot.owner||z.routing()||z.reroute||z.slide>0||z.hold>0||
-           z.foot.point.y-p.foot.point.y<.53*z.h||std::hypot(z.x-p.x,z.y-p.y)>3.3*(p.h+z.h)||
-           std::max(agent[0].away,agent[1].away)>25||lead.concern>0||guest.concern>0||
-           w.z.motion.action()!=Action::Idle)return;
-        pass.phase=Passage::Call;pass.age=0;pass.host=p.foot.host;
-        pass.source=z.foot.generation;pass.destination=p.foot.generation;
+        if(!ready||pass.cooldown>0||follower.foot.host!=scout.foot.host||
+           (follower.foot.kind!=Kind::Shelf&&!vertical(follower.foot.kind))||
+           follower.foot.owner==scout.foot.owner||follower.routing()||follower.reroute||follower.slide>0||follower.hold>0||
+           follower.foot.point.y-scout.foot.point.y<.53*follower.h||std::hypot(follower.x-scout.x,follower.y-scout.y)>3.3*(scout.h+follower.h)||
+           std::max(agent[li].away,agent[gi].away)>25||lead.concern>0||guest.concern>0||
+           w[gi].motion.action()!=Action::Idle)return;
+        pass.leader=li;pass.phase=Passage::Call;pass.age=0;pass.host=scout.foot.host;
+        pass.source=follower.foot.generation;pass.destination=scout.foot.generation;
         pass.cooldown=38;++pass.calls;
         lead.glance=1.25;guest.glance=1.43;
-        lead.rest=guest.rest=18;guest.pending=false;
-        p.reason="绿球试稳 · 回头招呼 zy";
-        z.reason="看看小李子找到的路";
-        lives.say(0,p.reason);
+        if(li){follower.probe=.98;follower.probeSide=scout.x>=follower.x?1:-1;}
+        lead.rest=guest.rest=18;lead.signalling=.69;guest.pending=false;
+        scout.reason=li?"轻拍两下 · 等你跟上":"绿球试稳 · 回头招呼 zy";
+        follower.reason=li?"绿球探一下 · 估量距离":"看看小李子找到的路";
+        lives.say(li,scout.reason);
     }
     pass.age+=dt;
     auto finish=[&](int result){
         pass.phase=Passage::None;
         if(!result){
-            ++pass.broken;lead.lookAway();guest.lookAway();
-            if(ready)lives.remember(1,"新路又变了",0,-.01f,"暂缓靠近");
+            lead.signalling=0;++pass.broken;lead.lookAway();guest.lookAway();
+            if(ready)lives.remember(gi,"新路又变了",li,-.01f,"暂缓靠近");
             return;
         }
         const bool met=result>0;
         if(met){
-            ++pass.joined;++agent[1].met;
+            ++pass.joined;++agent[gi].met;
             lives.alter(Closeness,.012f);
-            p.reason="绿球领路 · 等到 zy";z.reason="沿着绿球找到同伴";
+            scout.reason=li?"找到了路 · 小李子跟上来了":"绿球领路 · 等到 zy";follower.reason=li?"跟上 zy":"沿着绿球找到同伴";
         }else{
             ++pass.declined;
             pass.cooldown=std::max(pass.cooldown,78.);
-            p.reason="留在窗沿 · 等一等";z.reason="这次先不过去";
+            scout.reason="留在窗沿 · 等一等";follower.reason="这次先不过去";
         }
         for(int i:{0,1}){
             auto& r=(*this)[i];
-            r.inquiry.ack=i?1.04:1.21;r.inquiry.answer=result;
+            r.inquiry.ack=i==gi?1.04:1.21;r.inquiry.answer=result;
             r.inquiry.pending=false;r.inquiry.lookAway();
             // A considered refusal lasts past the answering gesture. Recheck
             // the route in this pet's own time, not on the scout's next step.
@@ -316,78 +338,104 @@ void Exploration::relay(double dt,life::Life& lives,life::Context w,const Snapsh
     // Never bind a conversation to an index in a graph that can be rebuilt
     // between frames. Loss of either pin, pointer priority, or a new route
     // ends the invitation. Existing ballistic motion remains uninterrupted.
-    if(!ready||p.foot.host!=pass.host||p.foot.generation!=pass.destination||
+    if(!ready||scout.foot.host!=pass.host||scout.foot.generation!=pass.destination||
        pass.age>6.5){finish(0);return;}
-    lead.friendAt={z.x,z.y};guest.friendAt={p.x,p.y};
+    lead.friendAt={follower.x,follower.y};guest.friendAt={scout.x,scout.y};
     lead.glance=std::max(lead.glance,.31);
     if(pass.phase==Passage::Below){
-        if(z.foot.generation!=pass.source||z.goal.generation!=pass.source||z.escaping)finish(0);
-        else if(!z.routing()&&!z.reroute)finish(-1);
+        if(follower.foot.generation!=pass.source||follower.goal.generation!=pass.source||follower.escaping)finish(0);
+        else if(!follower.routing()&&!follower.reroute)finish(-1);
         return;
     }
     if(pass.phase==Passage::Following){
-        if(z.routing()||z.reroute){
-            if(z.goal.generation!=pass.destination||z.escaping)finish(0);
+        if(follower.routing()||follower.reroute){
+            if(follower.goal.generation!=pass.destination||follower.escaping)finish(0);
             return;
         }
-        const double d=std::hypot(z.x-p.x,z.y-p.y)/(p.h+z.h);
-        finish(z.foot.generation==pass.destination&&p.surface==z.surface&&d>.50&&d<.99?1:0);
+        const double d=std::hypot(follower.x-scout.x,follower.y-scout.y)/(scout.h+follower.h);
+        finish(follower.foot.generation==pass.destination&&scout.surface==follower.surface&&d>.50&&d<.99?1:0);
         return;
     }
-    if(z.foot.generation!=pass.source||z.routing()||z.reroute||z.surface<0||
-       z.surface>=int(graph.surfaces.size())){finish(0);return;}
+    if(follower.foot.generation!=pass.source||follower.routing()||follower.reroute||follower.surface<0||
+       follower.surface>=int(graph.surfaces.size())){finish(0);return;}
     if(pass.age<.68)return;
-    // The guest decides using its own energy, interests and trust. A route
-    // for the plum is not evidence the octopus can jump or return safely.
-    const auto& mind=lives.m[1];
+    // The guest decides using its own energy, interests and trust. Each checks
+    // its own jumping ability and return path independently of the scout.
+    const auto& mind=lives.m[gi];
     const auto& needs=mind.needs;
     const double willing=.47*needs[Curiosity]+.38*needs[Social]+.21*lives.bond[Closeness]-
         .30*lives.bond[Friction]-.30*needs[Quiet]-.23*lives.activity;
     if(needs[Energy]<.30f||willing<.23){finish(-1);return;}
-    const auto& edge=graph.surfaces[p.surface];
-    const double side=z.x<p.x?-1:1;
-    const Point target{p.x+side*.68*(p.h+z.h),edge.a.y};
-    z.tempo=std::clamp(.65+.36*mind.initiative(lives.activity)-.14*agent[1].gripLoad,.58,1.);
-    const auto ability=z.ability(w.z.pos,o,needs[Energy]);
+    const auto& edge=graph.surfaces[scout.surface];
+    const double side=follower.x<scout.x?-1:1;
+    const Point target{scout.x+side*.68*(scout.h+follower.h),edge.a.y};
+    follower.tempo=std::clamp(.65+.36*mind.initiative(lives.activity)-.14*agent[gi].gripLoad,.58,1.);
+    const auto ability=follower.ability(w[gi].pos,o,needs[Energy]);
     auto safe=[&](const Route& route){
         if(route.steps.empty()||route.cost>4.55)return false;
         for(const auto& step:route.steps){
             const auto& part=graph.surfaces[step.to];
             if(part.host!=pass.host||(o.avoidFullscreen&&s.displays[part.display].fullscreen))return false;
         }
-        return clearLane(graph,route,lanes(graph,p,w.p.pos),z.h,p.h);
+        return clearLane(graph,route,lanes(graph,scout,w[li].pos),follower.h,scout.h);
     };
     Route visit;
-    if(target.x>=edge.a.x+.70*z.h&&target.x<=edge.b.x-.70*z.h)
-        visit=graph.plan(z.surface,z.foot.point,p.surface,target,ability);
+    if(target.x>=edge.a.x+.70*follower.h&&target.x<=edge.b.x-.70*follower.h)
+        visit=graph.plan(follower.surface,follower.foot.point,scout.surface,target,ability);
     if(!safe(visit)||
-       !safe(graph.plan(p.surface,target,z.surface,z.foot.point,ability))){
+       !safe(graph.plan(scout.surface,target,follower.surface,follower.foot.point,ability))){
         // The invitation is still worth answering. If the higher ledge
         // cannot be reached safely, take a few real steps along the lower
         // one to wave up at the scout. Don't cross a gap or squeeze a rim.
-        const auto& lower=graph.surfaces[z.surface];
-        if(lower.kind==Kind::Shelf&&lower.length()>1.64*z.h){
-            const double near=std::clamp(p.x+side*.57*z.h,lower.a.x+.80*z.h,lower.b.x-.80*z.h);
-            Point lookout{z.x+std::clamp(near-z.x,-1.36*z.h,1.36*z.h),lower.a.y};
-            if((z.x-lookout.x)*side>.62*z.h&&
-               safe(graph.plan(z.surface,z.foot.point,z.surface,lookout,ability))&&
-               z.route(w.z.pos,s,graph,z.surface,lookout,o,needs[Energy])){
+        const auto& lower=graph.surfaces[follower.surface];
+        if(lower.kind==Kind::Shelf&&lower.length()>1.64*follower.h){
+            const double near=std::clamp(scout.x+side*.57*follower.h,lower.a.x+.80*follower.h,lower.b.x-.80*follower.h);
+            Point lookout{follower.x+std::clamp(near-follower.x,-1.36*follower.h,1.36*follower.h),lower.a.y};
+            if((follower.x-lookout.x)*side>.62*follower.h&&
+               safe(graph.plan(follower.surface,follower.foot.point,follower.surface,lookout,ability))&&
+               follower.route(w[gi].pos,s,graph,follower.surface,lookout,o,needs[Energy])){
                 pass.phase=Passage::Below;
                 guest.cooldown=std::max(guest.cooldown,4.);
-                z.reason="走近一点 · 在下方向你挥手";
-                agent[1].aim=Aim::Look;
-                ++agent[1].trips;
+                follower.reason=li?"走近一点 · 绿球挥手":"走近一点 · 在下方向你挥手";
+                agent[gi].aim=Aim::Look;
+                ++agent[gi].trips;
                 return;
             }
         }
         finish(-1);return;
     }
-    if(!z.follow(w.z.pos,s,graph,std::move(visit),ability)){finish(0);return;}
+    if(!follower.follow(w[gi].pos,s,graph,std::move(visit),ability)){finish(0);return;}
     pass.phase=Passage::Following;
-    ++agent[1].trips;agent[1].aim=Aim::Follow;agent[1].notice=0;
+    ++agent[gi].trips;agent[gi].aim=Aim::Follow;agent[gi].notice=0;
     guest.pending=false;guest.cooldown=std::max(guest.cooldown,5.);
-    z.reason="从这边过去 · 留好退路";
+    follower.reason="从这边过去 · 留好退路";
     lives.lastProgress=lives.now;
+}
+void Exploration::retrieve(life::Life& lives,life::Context w,const Snapshot& s,const Graph& graph,
+                           const Options& o,int target,double x,unsigned available){
+    if(!o.enabled||!o.autonomous||w.focus||!w.enabled||target<0||target>=int(graph.surfaces.size()))return;
+    const auto& ledge=graph.surfaces[target];
+    if(!horizontal(ledge.kind)||ledge.retiring||s.displays[ledge.display].fullscreen)return;
+    const int first=w.p.pos.x()<w.z.pos.x()?0:1;
+    for(int i:{first,1-first}){
+        auto& rider=(*this)[i];auto& actor=w[i];
+        if(!(available&(1u<<i))||w.reserved&(1u<<i)||actor.wantsSleep()||actor.pos.dragging()||
+           rider.gripping()||rider.flight()||rider.routing()||lives.m[i].needs[life::Energy]<.19f)continue;
+        const int from=rider.support(actor.pos,graph);
+        const double h=actor.pos.height();
+        if(from<0||ledge.length()<1.21*h||graph.surfaces[from].display!=ledge.display)continue;
+        const auto ability=rider.ability(actor.pos,o,lives.m[i].needs[life::Energy]);
+        const Point start=rider.bound?rider.foot.point:Point{double(actor.pos.x()),graph.surfaces[from].a.y};
+        Point seat{std::clamp(x+(first==i?-.61:.61)*h,ledge.a.x+.57*h,ledge.b.x-.57*h),ledge.a.y};
+        auto plan=graph.plan(from,start,target,seat,ability);
+        const auto busy=lanes(graph,(*this)[1-i],w[1-i].pos);
+        if(plan.steps.empty()||plan.cost>3.6||!clearLane(graph,plan,busy,h,w[1-i].pos.height()))continue;
+        if(rider.follow(actor.pos,s,graph,std::move(plan),ability)){
+            rider.reason="去下面捡掉落的小玩具";
+            ++agent[i].trips;agent[i].aim=Aim::Follow;agent[i].delay=3;
+            lives.remember(i,rider.reason,1-i,.025f);
+        }
+    }
 }
 void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot& s,const Graph& graph,const Options& o){
     using namespace life;
@@ -434,6 +482,7 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
     const double personal=std::max(1.22*h,1.08*w.gap());
     for(int j=0;j<int(graph.surfaces.size());++j){
         const auto& edge=graph.surfaces[j];
+        if(edge.retiring)continue;
         const bool wall=vertical(edge.kind)&&edge.hwnd;
         if(!horizontal(edge.kind)&&!(i&&(wall||edge.kind==Kind::Under)))continue;
         const bool slim=!i&&edge.interior!=Interior::None&&edge.kind==Kind::Shelf;
@@ -476,8 +525,10 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
             // A card offers a real corner. Let zy investigate its flank
             // even after the top of that same card is no longer novel.
             const double climb=card&&here.hwnd==edge.hwnd&&here.kind==Kind::Shelf?.72*v[Play]:0;
-            choices.push_back({j,{edge.a.x,y},aim,
-                               urge+.28*v[Play]+.21*m.draw()-.021*cost+novelty+climb});
+            const bool corner=a.notice>0&&edge.generation==a.opportunity&&edge.kind==a.targetKind&&
+                              a.connection==Move::Corner;
+            choices.push_back({j,{edge.a.x,y},corner?Aim::Crossing:aim,
+                               urge+.28*v[Play]+.21*m.draw()-.021*cost+novelty+climb+(corner?1.32*urge+.25:0)});
             continue;
         }
         const double inset=card&&edge.kind==Kind::Shelf&&edge.length()>=1.66*h?.82:slim?.52:.59;
@@ -519,7 +570,7 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
         if(following&&other.goal.owner==here.hwnd&&other.goal.generation==here.generation&&
            other.foot.owner==edge.hwnd&&other.foot.generation==edge.generation&&!same&&
            here.kind==Kind::Shelf&&edge.kind==Kind::Shelf)continue;
-        const bool bridge=!home&&!same&&a.notice>0&&edge.kind==Kind::Shelf&&edge.generation==a.opportunity;
+        const bool bridge=!home&&!same&&a.notice>0&&edge.kind==Kind::Shelf&&a.targetKind==edge.kind&&edge.generation==a.opportunity;
         if(bridge)x=std::clamp(start.x,lo,hi);
         if(peer&&horizontal(edge.kind)){
             double side=nearX<start.x?1:-1;
@@ -555,9 +606,27 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
         if(auto contact=door.contact(ability,edge.a.x,edge.b.x,edge.a.y,edge.kind))
             approaches.push_back({j,*contact});
     }
-    int budget=0;
+    // Retry a new slice of the live ranked set. Only cache refusals, never
+    // route steps or graph indices. A moved or recreated edge can re-enter.
+    if(a.startingAt!=here.generation||a.startDisplay!=here.display||home)
+        a.rejected.clear();
+    a.startingAt=here.generation;a.startDisplay=here.display;a.checked=0;
+    auto tried=[&](const Option& c){
+        const auto& e=graph.surfaces[c.index];
+        return std::any_of(a.rejected.begin(),a.rejected.end(),[&](const Explorer::Surveyed& t){
+            return e.hwnd==t.owner&&e.generation==t.generation&&e.kind==t.kind&&
+                e.a.x==t.a.x&&e.a.y==t.a.y&&e.b.x==t.b.x&&e.b.y==t.b.y;
+        });
+    };
+    if(std::all_of(choices.begin(),choices.end(),tried))a.rejected.clear();
+    bool more=false;
     for(auto c:choices){
-        if(++budget>6||c.score<best.score)break;
+        if(c.score<best.score)break;
+        if(tried(c))continue;
+        if(a.checked>=6){more=true;break;}
+        const auto& target=graph.surfaces[c.index];
+        a.rejected.push_back({target.hwnd,target.generation,target.kind,target.a,target.b});
+        ++a.checked;
         auto plan=graph.plan(current,start,c.index,c.point,ability);
         if(plan.steps.empty()||!clearLane(graph,plan,busy,h,w[1-i].pos.height()))continue;
         // A soft preference for a way down. Do not commit to an
@@ -592,6 +661,14 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
             }
             else c.score-=.014*back.cost;
         }
+        if(land.display!=here.display&&graph.stacked(here.display,land.display)){
+            // Verify a real way back, including changes of size and gravity
+            // on the lower monitor. A way to its own floor alone is not enough.
+            auto back=ability;
+            const double k=graph.scale(here.display,land.display);
+            back.height*=k;back.speed*=k;back.climb*=k;back.gravity*=k;back.jump*=k;
+            if(graph.plan(c.index,c.point,current,start,back).steps.empty())continue;
+        }
         c.score-=plan.cost*(.020+.045*(1-drive));
         for(const auto& step:plan.steps){
             if(step.move==Move::Climb)c.score-=.21*a.gripLoad;
@@ -601,6 +678,7 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
         }
         if(c.score>best.score){best=c;chosen=std::move(plan);}
     }
+    if(best.index>=0||!more||a.rejected.size()>graph.surfaces.size()+6)a.rejected.clear();
     if(a.notice<=0&&r.bound&&!home&&!r.gripping()&&r.age<9&&(!w.both||companion!=current)&&
        m.draw()<(here.host?.10:.24)){
         a.aim=w.both?Aim::Wait:Aim::Look;m.reason=r.reason=describe(a.aim);
@@ -609,14 +687,23 @@ void Exploration::choose(int i,life::Life& lives,life::Context w,const Snapshot&
     }
     if(best.index>=0&&r.follow(pos,s,graph,std::move(chosen),ability)){
         ++a.trips;a.aim=best.aim;
-        if(a.aim==Aim::Crossing)a.notice=0;
+        if(a.aim==Aim::Crossing){
+            a.notice=0;r.probeSide=best.point.x>=start.x?1:-1;
+        }
         m.reason=r.reason=describe(best.aim);lives.lastProgress=lives.now;
         lives.log(std::string(i?"zy · ":"Prune · ")+m.reason);
         lives.remember(i,"探索桌面",i,0,m.reason,.6f);
         ++lives.stats.selected[life::Explore];m.frequency[life::Explore]+=.4f;
     }else{
         ++a.misses;r.reason="暂无安全落脚点";
-        if(r.bound&&(home||a.gripLoad>.8||r.gripping()))r.release("没有安全返程 · 自然落下");
+        if(more&&!home&&!r.gripping()&&!choices.empty()){
+            a.delay=1.16;
+            r.probe=1.02;r.probeSide=choices.front().point.x>=start.x?1:-1;
+        }
+        if(r.gripping()){
+            if(!r.letGo)r.letGo=.46;
+            a.delay=std::max(a.delay,.55);
+        }else if(r.bound&&(home||a.gripLoad>.8))r.release("没有安全返程 · 自然落下");
     }
 }
 }

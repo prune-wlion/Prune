@@ -5,7 +5,7 @@
 <p align="center"><strong>在 Windows 桌面养一颗小李子和一只豆豆章鱼。</strong></p>
 
 <p align="center"><a href="https://github.com/prune-wlion/Prune/releases/latest/download/Prune-Windows-x64.zip"><img src="media/download-zh.svg" alt="下载 Windows x64 版" width="262" height="46"></a><br>
-<a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-in-motion.mp4">下载 54 秒短片</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest">更新记录</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/download/v2.1.4/prune-media.zip">原图和动图</a></p>
+<a href="https://github.com/prune-wlion/Prune/releases/latest/download/prune-in-motion.mp4">下载 54 秒短片</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest">更新记录</a> &nbsp; · &nbsp; <a href="https://github.com/prune-wlion/Prune/releases/latest/download/prune-media.zip">原图和动图</a></p>
 
 ## 认识一下它俩
 

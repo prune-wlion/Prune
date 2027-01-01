@@ -119,7 +119,7 @@ void routing() {
         if(who==3&&mode==2) {
             assert(shared&&r.input(Activity::Click)==2);
             r.idle();
-            assert(r.input()==3);
+            assert(r.input()==1); // answer the last solo after a long pause
         }
         if(who==2)assert(r.orbit.phase==0&&r.plum.stretch==0);
         if(who==1)assert(r.bean.stretch==0&&r.bean.tapLeft==0&&r.bean.tapRight==0);

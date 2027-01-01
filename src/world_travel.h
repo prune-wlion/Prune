@@ -8,10 +8,21 @@ struct Journey {
     float t=0,total=0,scale=1,fromX=0,fromY=0,startH=0;
     int lastX=0,goal=0;
     Step stage=Stand;
-    bool raise=false,dropped=false,limited=false;
+    bool raise=false,dropped=false,limited=false,recall=false;
     Point portal{},takeoff{};
     Point approachGate{};
-    bool hasGoal=false;
+    bool hasGoal=false,queued=false;
+    static constexpr float heldOpen=.184f;
+    float courtesy=0; // actual door fraction, also carried across the handoff
+    float opening(float raw)const{
+        // The closing polynomial can round a little past the latch.
+        return std::clamp(raw+(1-raw)*courtesy,courtesy,1.f);
+    }
+    void holdForFollower(bool ready,float dt){
+        float goal=ready?heldOpen:0.f;
+        courtesy+=(goal-courtesy)*(1-std::exp(-dt*(ready?9:19)));
+        if(courtesy<.0001f)courtesy=0;
+    }
     terrain::Window ledge=0;
     std::uint64_t generation=0;
     float landingX=0,landingY=door.y,landingDepth=0,gait=0,stride=0,speed=0;

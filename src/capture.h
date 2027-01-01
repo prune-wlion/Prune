@@ -95,7 +95,7 @@ public:
 
     void write(const uint32_t* pixels,int w,int height,float alpha) noexcept {
         if(!frame_) return;
-        if(!pixels || w<=0 || w>maxWidth || height<=0 || height>maxHeight ||
+        if(!pixels || w<=0 || w>maxWidth || height<=0 || height>maxWidth || w*height>maxWidth*maxHeight ||
            !std::isfinite(alpha)) {
             hide();
             return;

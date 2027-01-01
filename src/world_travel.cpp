@@ -9,10 +9,18 @@ constexpr float ladderX=60,loftDepth=space::loft,ladderDepth=space::ladder,aisle
 constexpr float threshold(const Point& entry){return entry.x>W/2?W-8:8;}
 float ground(float y){return y==floorY(0)?floorY(0):floor;}
 
-// The desktop window is anchored at its center. Match its feet to the
-// projected floor contact and its height to the same lens used in the room.
+// Both renderers anchor the actor at its centre. Project that same point
+// through the lens, even when the room is viewed from directly overhead.
+constexpr float bodyHeight(int i){return i?45.f:54.f;}
+Point screenPoint(const Nest& n,const NestCamera& cam,float x,float y,float z){
+    const auto pt=cam.project(x,y,z);
+    return {n.left-n.inset()+pt.x*n.scale,n.origin+pt.y*n.scale};
+}
+Point screenCentre(int i,const Nest& n,const NestCamera& cam,float x,float y,float z){
+    return screenPoint(n,cam,x,y-.5f*bodyHeight(i),z);
+}
 float heightAt(int i,const Nest& n,const NestCamera& cam,float x,float y,float z){
-    float h=i?45.f:54.f;
+    float h=bodyHeight(i);
     if(n.view==2){
         float depth=cam.cy*(cam.c*z-cam.d*(x-216))-cam.sy*(y-h*.5f-216);
         h*=cam.k/(1-cam.p*depth);
@@ -64,6 +72,53 @@ Hold gripOnPanel(float hinge,float swing,float along,float wrap){
     return {rim.x-leaf.dir*25.5f*std::cos(arm),368,
             rim.y+25.5f*std::sin(arm),leaf.dir*(arm-3.14159265f)};
 }
+// Both actors read the same closing stroke. At the edge zy disappears
+// behind the jamb early, while in the room it can look back on release.
+float exchange(const Journey& j,int leader){
+    if(j.stage==Journey::CloseLeaf)return leader?(j.t-.06f)/.56f:j.t;
+    return leader?(j.t-.66f)/.34f:(j.t-.49f)/.51f;
+}
+void offerDoor(const Journey& j,int i,float outward,Pose& p){
+    if(j.courtesy<=0)return;
+    const float t=exchange(j,i);
+    const float look=j.courtesy/Journey::heldOpen*smooth(t/.22f)*(1-smooth((t-.72f)/.28f));
+    const float nod=look*smooth((t-.13f)/.17f)*(1-smooth((t-.32f)/.22f));
+    p.gazeX+=(outward-p.gazeX)*look;
+    p.gazeY+=(-.36f-p.gazeY)*look;
+    p.yaw+=.42f*outward*look;
+    p.pitch-=.19f*nod;p.eyeOpen*=1-.55f*nod;
+    p.stretch-=.066f*nod;
+    if(i)(outward<0?p.tapLeft:p.tapRight)+=.48f*look;
+    else p.orbPulse+=.16f*nod;
+}
+void arcTo(OrbPoint& hand,OrbPoint target,float amount,float bow=.94f){
+    const float dx=target.x-hand.x;
+    hand.x+=dx*amount;
+    hand.y+=(target.y-hand.y)*amount+std::abs(dx)*bow*amount*(1-amount);
+    hand.z+=(target.z-hand.z)*amount;
+}
+// A waiting pet answers after the nod without relinquishing its support.
+// Return the real orb to its current orbit before starting a new reach.
+void answerDoor(const Journey& leader,int i,float facing,Pose& p,OrbPoint& orb){
+    const float t=exchange(leader,1-i);
+    const float look=leader.courtesy/Journey::heldOpen*smooth((t-.10f)/.25f)*(1-smooth((t-.77f)/.23f));
+    const float wave=look*smooth((t-.34f)/.24f)*(1-smooth((t-.65f)/.28f));
+    p.gazeX+=(.89f*facing-p.gazeX)*look;
+    p.gazeY+=(.61f-p.gazeY)*look;
+    p.yaw+=.26f*facing*look;
+    p.pitch+=.14f*look-.21f*wave;
+    p.eyeWide+=.12f*look;
+    p.stretch-=.06f*wave;
+    if(i){
+        auto& fold=facing<0?p.tapLeft:p.tapRight;
+        fold+=(.90f-fold)*wave;
+        p.bend+=facing*.085f*wave;
+        p.lag-=.26f*wave;
+    }else{
+        arcTo(orb,{facing*1.16f,1.11f,.70f},wave);
+        p.orbPulse+=.16f*wave;
+    }
+}
 bool finishInRoom(Person& a,Journey& j,int i,float dt){
     float& t=j.t;
     t=std::min(1.f,t+dt/(i?2.86f:1.57f));
@@ -83,12 +138,12 @@ bool finishInRoom(Person& a,Journey& j,int i,float dt){
         a.pose.stretch=-.13f*press;a.pose.eyeOpen-=.52f*press;
         a.pose.roll=dir*(-.28f*std::sin(3.14159265f*stop)+.18f*std::sin(3.14159265f*back));
         a.pose.gazeX=dir*(.5f-.99f*smooth(t/.44f))*(1-smooth((t-.66f)/.34f));
-        j.swing=doorMotion::shut((t-.39f)/.30f);
+        j.swing=j.opening(doorMotion::shut((t-.39f)/.30f));
     }else{
         // One pair of folds rounds the rim before the mass of the body
         // loads the inner face. Release only after it has swept inside.
         float close=std::clamp((t-.235f)/.55f,0.f,1.f);
-        j.swing=loadedReturn(close);
+        j.swing=j.opening(loadedReturn(close));
         float wrap=1.570796327f*(1+smooth(t/.15f));
         float along=110-38*smooth((t-.085f)/.115f);
         auto hold=gripOnPanel(j.fromX,j.swing,along,wrap);
@@ -108,39 +163,42 @@ bool finishInRoom(Person& a,Journey& j,int i,float dt){
         a.pose.tapLeft=-.28f*(1-release);
         a.pose.tapRight=-.27f*(1-smooth((t-.79f)/.083f));
     }
+    offerDoor(j,i,-dir,a.pose);
     if(t>=1){a.x=j.landingX;a.worldY=floor;a.depth=doorDepth;}
     return t>=1;
 }
 // Pull from the clear aisle, stepping back as the free end sweeps past.
 // A resident on the loft or merely walking nearby cannot open this door.
 // Both bodies stay in front of the moving contact until it clears them.
+float clearance(int i,float hinge,float swing){
+    return RoomDoor(hinge).dir*(i?96.f:101.f)*std::sin(RoomDoor::turn*swing);
+}
 bool unlatch(Person& a,Journey& j,int i,float dt){
     const RoomDoor leaf(j.landingX);
     const float old=a.x;
-    j.t=std::min(1.f,j.t+dt/(i?1.20f:1.12f));
+    j.t=std::clamp(j.t+(j.recall?-dt:dt)/(i?1.20f:1.12f),0.f,1.f);
     const float u=j.t;
     j.swing=doorMotion::open((u-.24f)/.68f);
-    const float swing=std::sin(RoomDoor::turn*j.swing);
     const float load=std::sin(j.swing*3.14159265f);
-    a.x=j.fromX+leaf.dir*(i?96.f:101.f)*swing;
+    a.x=j.fromX+clearance(i,j.landingX,j.swing);
     a.depth=aisle;a.y=door.y;a.worldY=floor;
     float stride=std::abs(a.x-old);
     j.roll=i?0:-leaf.dir*.29f*load;
     steps(a,j,i,stride,leaf.dir,load);
     float grip=smooth(u/.24f)*(1-smooth((u-.69f)/.31f));
-    a.pose.gazeX=-leaf.dir*(.49f+.32f*grip);
+    a.pose.gazeX=-leaf.dir*(.49f+.32f*grip)*smooth(u/.16f)*(1-smooth((u-.82f)/.18f));
     a.pose.gazeY=.34f*grip;
     a.pose.stretch-=.076f*grip+.035f*load;
     if(i){
         a.pose.dab=.55f*grip;a.pose.rub=-leaf.dir*.68f*grip;
         a.pose.bend-=.085f*leaf.dir*grip;a.pose.lag=.24f*load;
     }else a.pose.sway-=.064f*leaf.dir*grip;
-    return u>=1;
+    return j.recall?u<=0:u>=1;
 }
 // Departures walk along the solid interior floor up to the opening.
 bool throughDoor(Person& a,Journey& j,int i,float dt){
     const float old=a.x,span=j.landingX-j.fromX;
-    j.t=std::min(1.f,j.t+dt/(i?.55f:.5f));
+    j.t=std::clamp(j.t+(j.recall?-dt:dt)/(i?.55f:.5f),0.f,1.f);
     a.x=j.fromX+span*smooth(j.t);
     a.y=door.y;a.worldY=floor;a.depth=doorDepth;
     const float effort=4*j.t*(1-j.t);
@@ -148,7 +206,7 @@ bool throughDoor(Person& a,Journey& j,int i,float dt){
     j.roll=-span/26.f*smooth(j.t)*(1-smooth((j.t-.60f)/.40f));
     steps(a,j,i,std::abs(a.x-old),std::copysign(1.f,span),effort);
     a.pose.stretch-=.072f*std::sin(3.141593f*std::min(1.f,j.t*3.5f));
-    return j.t>=1;
+    return j.recall?j.t<=0:j.t>=1;
 }
 // Leave the seat or upper sleeping deck before moving horizontally. The
 // storage tier stays logical; in the front view both ground tiers share Y.
@@ -182,7 +240,7 @@ bool walkTo(Person& a,Journey& j,int i,float targetX,float targetZ,float dt){
     j.roll=std::remainder(j.roll-dx/26.f,6.283185f);
     if(dist<34)j.roll*=std::exp(-14.f*dt);
     steps(a,j,i,step,sign,std::min(j.speed/150,1.f));
-    a.pose.gazeY=.28f*z/std::max(1.f,dist);
+    a.pose.gazeY=.28f*z/std::max(1.f,dist)*std::abs(j.gait);
     if(dist-step>.05f)return false;
     a.x=targetX;a.depth=targetZ;
     j.speed=j.gait=j.roll=0;
@@ -238,7 +296,11 @@ void placeHand(Journey& j,float reach,float x,float y,float h){
     j.handOut=reach>0;
 }
 void doorStart(Journey& j,Nest& n,int i,float height,float x,float y,bool enter){
-    j.leaf=n.leaf=n.doorAt(i!=0,height);
+    j.leaf=n.doorAt(i!=0,height);
+    if(enter&&j.courtesy>0&&n.leaf.span>0&&n.leaf.edge==j.leaf.edge&&n.leaf.out==j.leaf.out){
+        j.leaf.span=n.leaf.span;j.leaf.rise=n.leaf.rise;
+    }
+    n.leaf=j.leaf;
     j.startH=height;j.fromX=x;j.fromY=y;j.t=0;
     j.stage=enter?(i?Journey::Grip:Journey::Pull):Journey::OpenLeaf;
     j.anchor=j.leaf.out*(x-j.leaf.edge);
@@ -247,14 +309,27 @@ void doorStart(Journey& j,Nest& n,int i,float height,float x,float y,bool enter)
     if(!enter&&i)j.cling=1;
     n.dirty=true;
 }
-// Position of the octopus around the free edge of the door. Its short
-// folds remain planted while its centre of mass sweeps around that edge
-// from the outer face to the inner face. No stretch of the pet's height.
-Point onLeaf(const Journey& j,float turn){
-    float h=j.startH;
-    float normal=std::cos(turn*3.14159265f);
-    return {j.leaf.tip(j.swing)+h*(.48f*normal-.10f*turn),
-            j.leaf.base-h*(.615f+.075f*std::sin(3.14159265f*turn))};
+// Carry the same leaf across the exchange, even for residents of very
+// different sizes. Finish fitting it before the next hand takes its load.
+void fitHeldDoor(Journey& j,Nest& n,bool zy,float previous){
+    if(j.courtesy<=0)return;
+    const float end=zy?1.f:.49f;
+    const float from=smooth(previous/end),to=smooth(j.t/end);
+    const float blend=to>=1||from>=1?1:(to-from)/(1-from);
+    const auto target=n.doorAt(zy,j.startH);
+    j.leaf.span+=(target.span-j.leaf.span)*blend;
+    j.leaf.rise+=(target.rise-j.leaf.rise)*blend;
+    n.leaf=j.leaf;
+}
+// In either direction the planted folds and body use one projected
+// socket. Blend only while exchanging the wall and the outside rim.
+Point onLeaf(Journey& j,float contact,float bob){
+    const auto& frame=j.leaf;
+    const auto q=frame.passenger(j.swing,j.wrap,j.startH);
+    const float x=frame.tip(j.swing)+.48f*j.startH;
+    const float y=frame.base-(.615f-bob)*j.startH;
+    j.mount=frame.out*(EdgeDoor::turn*j.swing-3.14159265f*j.wrap)*contact;
+    return {x+(q.x-x)*contact,y+(q.y-y)*contact};
 }
 bool edgeStep(Journey& j,int i,bool enter,Nest& n,float dt,Placement& p){
     using J=Journey;
@@ -279,12 +354,14 @@ bool edgeStep(Journey& j,int i,bool enter,Nest& n,float dt,Placement& p){
         // Prune uses one hand throughout. It holds the knob outside while
         // the body passes under the arch, then draws the door shut last.
         if(j.stage==J::Pull){
+            const float previous=t;
             advance(.92f+.24f*std::min(2.f,std::hypot(x0,climb)/(360*n.dpi)));
+            fitHeldDoor(j,n,false,previous);
             j.orbitMix=smooth(t/.16f);
             float reach=smooth((t-.16f)/.39f);
-            j.swing=doorMotion::open((t-.55f)/.45f);
+            j.swing=j.opening(doorMotion::open((t-.55f)/.45f));
             placeHand(j,reach,j.fromX,y0,h);
-            if(t>=1)next(J::Crouch);
+            if(t>=1){j.courtesy=0;next(J::Crouch);}
         }else if(j.stage==J::Crouch){
             advance(.34f);
             j.charge=smooth(t/.88f);
@@ -296,15 +373,22 @@ bool edgeStep(Journey& j,int i,bool enter,Nest& n,float dt,Placement& p){
             j.airborne=std::sin(3.14159265f*t);
             if(t>=1)next(J::CloseLeaf);
         }else{
-            advance(.53f);
+            advance(.65f);
             auto q=arc.at(1);x=q.x;y=q.y;
-            j.swing=doorMotion::shut((t-.05f)/.88f);
-            j.hand=frame.knob(j.swing);j.handOut=t<.95f;
+            j.swing=j.opening(doorMotion::shut((t-.04f)/.72f));
+            j.hand=frame.knob(j.swing);j.handOut=t<.99f;
+            if(j.courtesy>0){
+                const float release=smooth((t-.76f)/.22f);
+                j.hand.x+=(frame.x(-.14f*h)-j.hand.x)*release;
+                j.hand.y-=.045f*h*4*release*(1-release);
+            }
             done=t>=1;
         }
     }else if(enter){
         if(j.stage==J::Grip){
+            const float previous=t;
             advance(walkTime);
+            fitHeldDoor(j,n,true,previous);
             x=x0+(grip-x0)*smooth(t);
             j.cling=smooth((t-.46f)/.54f);
             y=y0+(foot-y0)*j.cling;
@@ -314,25 +398,23 @@ bool edgeStep(Journey& j,int i,bool enter,Nest& n,float dt,Placement& p){
             advance(liftTime);
             float v=smooth(t);
             j.stride=j.startDepth+v*stride;
-            x=grip;
+            // The waiting pet may inherit an already open leaf. Reach
+            // its displaced rim during the last climb, before pulling.
+            x=grip+frame.tip(j.swing)*smooth((t-.68f)/.32f);
             y=foot-climb*v+.018f*h*std::sin(j.stride*2)*std::sin(3.14159f*t);
             if(t>=1)next(J::Mantle);
         }else if(j.stage==J::Mantle){
             advance(1.43f);
-            j.swing=doorMotion::open((t-.068f)/.421f);
+            j.swing=j.opening(doorMotion::open((t-.068f)/.421f));
             j.wrap=smooth((t-.49f)/.424f);
-            auto q=frame.passenger(j.swing,j.wrap,h);
-            const float f=smooth((t-.46f)/.18f);
-            x=(frame.tip(j.swing)+grip)*(1-f)+q.x*f;
-            y=(held+.042f*h*std::sin(3.14159265f*t))*(1-f)+q.y*f;
-            j.mount=frame.out*(EdgeDoor::turn*j.swing-3.14159265f*j.wrap)*f;
-            if(t>=1)next(J::CloseLeaf);
+            auto q=onLeaf(j,smooth((t-.22f)/.27f),.042f*std::sin(3.14159265f*t));
+            x=q.x;y=q.y;
+            if(t>=1){j.courtesy=0;next(J::CloseLeaf);}
         }else{
             advance(1.86f);
-            j.swing=loadedReturn(t);
+            j.swing=j.opening(loadedReturn(t));
             j.wrap=1;
-            auto q=frame.passenger(j.swing,1,h);x=q.x;y=q.y;
-            j.mount=frame.out*(EdgeDoor::turn*j.swing-3.14159265f);
+            auto q=onLeaf(j,1,0);x=q.x;y=q.y;
             done=t>=1;
         }
     }else if(!i){
@@ -350,29 +432,30 @@ bool edgeStep(Journey& j,int i,bool enter,Nest& n,float dt,Placement& p){
             // Start closing only when the trailing side clears the panel.
             float clear=std::clamp((frame.span+.51f*h-arc.finish)/(x0-arc.finish),.15f,.94f);
             j.wrap=std::max(0.f,(t-clear)*arc.duration);
-            j.swing=doorMotion::shut(j.wrap/.42f);
+            j.swing=std::max(0.f,doorMotion::shut(j.wrap/.42f));
             placeHand(j,1-smooth((j.wrap-.105f)/.36f),frame.x(x),y,h);
             if(t>=1)next(J::Land);
         }else{
             advance(.78f);
             j.wrap+=dt;
-            j.swing=doorMotion::shut(j.wrap/.42f);
+            j.swing=std::max(0.f,doorMotion::shut(j.wrap/.42f));
             placeHand(j,1-smooth((j.wrap-.105f)/.36f),frame.x(x),y,h);
             j.orbitMix=1-smooth((j.wrap-.465f)/.30f);
             done=t>=1;
         }
     }else{
         if(j.stage==J::OpenLeaf){
-            advance(.89f);
-            j.swing=doorMotion::open((t-.17f)/.83f);
-            j.wrap=1-smooth((t-.17f)/.65f);
-            auto q=onLeaf(j,j.wrap);x=q.x;y=q.y;
+            // Ride the inner face until there is room to round the rim.
+            advance(1.14f);
+            j.swing=doorMotion::open((t-.12f)/.49f);
+            j.wrap=1-smooth((t-.44f)/.50f);
+            auto q=onLeaf(j,1,0);x=q.x;y=q.y;
             if(t>=1)next(J::CloseLeaf);
         }else if(j.stage==J::CloseLeaf){
             advance(.78f);
             j.swing=closing(t);
-            x=frame.tip(j.swing)+grip;
-            y=held+.04f*h*std::sin(3.14159265f*t);
+            auto q=onLeaf(j,1-smooth((t-.15f)/.54f),.04f*std::sin(3.14159265f*t));
+            x=q.x;y=q.y;
             if(t>=1)next(J::SlideDown);
         }else if(j.stage==J::SlideDown){
             advance(liftTime*.8f);
@@ -397,6 +480,7 @@ bool edgeStep(Journey& j,int i,bool enter,Nest& n,float dt,Placement& p){
         if(j.stage==J::OpenLeaf)reserve=smooth(t/.17f);
         if(j.stage==J::SlideDown||j.stage==J::Land)
             reserve=j.swing>0?1:std::max(0.f,n.edgeReach-dt*5);
+        if(enter&&j.courtesy>.001f)reserve=1;
         if(n.edgeReach!=reserve)n.dirty=true;
         n.edgeReach=reserve;
     }
@@ -407,11 +491,7 @@ void edgePose(const Journey& j,int i,bool enter,Pose& p,OrbPoint& orb){
     using J=Journey;
     const float d=-j.leaf.out,u=j.t,hump=std::sin(3.14159265f*u);
     if(!i){
-        float contact=j.orbitMix;
-        const float chord=std::abs(d*1.09f-orb.x);
-        orb.x+=(d*1.09f-orb.x)*contact;
-        orb.y+=(.79f-orb.y)*contact+chord*.36f*4*contact*(1-contact);
-        orb.z+=(.55f-orb.z)*contact;
+        arcTo(orb,{d*orbX,orbY,.55f},j.orbitMix,1.44f);
         float look=enter?1.f:1.f-(j.stage==J::Land?smooth(u):0.f);
         p.gazeX=d*(enter?.67f:-.53f)*look;
         p.gazeY=(enter?.67f:-.56f)*look;
@@ -431,18 +511,20 @@ void edgePose(const Journey& j,int i,bool enter,Pose& p,OrbPoint& orb){
         }
     }else{
         float hold=j.cling,step=std::sin(j.stride);
-        bool pull=j.stage==J::Mantle||j.stage==J::CloseLeaf||j.stage==J::OpenLeaf;
-        float tension=pull?std::sin(3.14159265f*j.swing):0.f;
+        const bool pull=j.stage==J::Mantle||j.stage==J::CloseLeaf||j.stage==J::OpenLeaf;
+        const float brace=pull?1.f:j.stage==J::Climb?smooth((u-.78f)/.22f):
+                          j.stage==J::SlideDown?1-smooth(u/.18f):0.f;
+        float tension=brace*std::sin(3.14159265f*j.swing);
         float away=j.stage==J::Land?smooth(u):0.f;
         p.wallTurn=d*hold*1.5707963f;
         // Upper and lower lobes take turns on the wall, then both
         // contract on the moving plank. Keep the rooted surface at -1.
-        float tap=pull?0.f:.75f;
+        float tap=.75f*(1-brace);
         p.tapLeft=hold*(tap*std::max(0.f,step)-.205f-.18f*tension);
         p.tapRight=hold*(tap*std::max(0.f,-step)-.205f-.18f*tension);
-        p.stretch=hold*((pull?-.035f:-.04f+.04f*step)+.055f*tension);
-        p.lag=hold*(pull?.48f*tension:.37f*step);
-        p.bend=hold*(pull?.07f*tension:.06f*std::cos(j.stride));
+        p.stretch=hold*(-.035f+(.04f*step-.005f)*(1-brace)+.055f*tension);
+        p.lag=hold*(.48f*tension+.37f*step*(1-brace));
+        p.bend=hold*(.07f*tension+.06f*std::cos(j.stride)*(1-brace));
         p.eyeWide+=.16f*tension;
         p.gazeX=d*(.49f+.22f*hold)*(1-away);
         p.gazeY=(enter?.34f:-.34f)*(1-away);
@@ -467,10 +549,6 @@ bool comeHome(Journey& j,int i,Nest& n,State& s,float dt,Placement& p){
     float& t=j.t;
     const float hinge=threshold(doorFor(s));
     const auto cam=NestCamera(s);
-    auto screen=[&](float x,float y,float z){
-        auto pt=cam.project(x,y,z);
-        return Point{n.left-n.inset()+pt.x*n.scale,n.origin+pt.y*n.scale};
-    };
     const float h=j.startH,y0=j.fromY,x0=j.fromX;
     auto advance=[&](float seconds){t=std::min(1.f,t+dt/seconds);};
     auto next=[&](J::Step stage){j.stage=stage;t=0;};
@@ -478,14 +556,14 @@ bool comeHome(Journey& j,int i,Nest& n,State& s,float dt,Placement& p){
     if(!i){
         if(j.stage==J::Pull){
             advance(1.18f+.16f*std::min(j.scale,4.f));
-            j.swing=doorMotion::open((t-.55f)/.45f);
+            j.swing=j.opening(doorMotion::open((t-.55f)/.45f));
             j.orbitMix=smooth(t/.16f);
         }else if(j.stage==J::Crouch){
             advance(.34f);j.charge=smooth(t/.88f);
         }else{
             // Match the centre of the projected plum 18 units above the
             // floor, rather than ending the jump on the doorframe.
-            const auto end=screen(hinge,floor-18-27,doorDepth);
+            const auto end=screenCentre(i,n,cam,hinge,floor-18,doorDepth);
             const float destH=heightAt(i,n,cam,hinge,floor-18,doorDepth);
             float up=std::max(0.f,y0-end.y)+.28f*h;
             float sum=std::sqrt(up)+std::sqrt(std::max(0.f,up+end.y-y0));
@@ -496,7 +574,7 @@ bool comeHome(Journey& j,int i,Nest& n,State& s,float dt,Placement& p){
             size=h+(destH-h)*smooth(t);
         }
         const auto contact=RoomDoor(hinge).knob(j.swing);
-        const auto tip=screen(contact.x,RoomDoor::knobY,contact.y);
+        const auto tip=screenPoint(n,cam,contact.x,RoomDoor::knobY,contact.y);
         float reach=j.stage==J::Pull?smooth((t-.16f)/.39f):1.f;
         float bow=4*reach*(1-reach);
         float sx=x0+dir*.545f*h,sy=y0-.395f*h;
@@ -505,8 +583,8 @@ bool comeHome(Journey& j,int i,Nest& n,State& s,float dt,Placement& p){
         if(j.stage==J::Pull&&t>=1)next(J::Crouch);
         else if(j.stage==J::Crouch&&t>=1)next(J::Leap);
     }else{
-        const auto initial=gripOnPanel(hinge,0,76,0);
-        auto first=screen(initial.x,initial.y-22.5f,initial.z);
+        const auto initial=gripOnPanel(hinge,j.courtesy,76,0);
+        auto first=screenCentre(i,n,cam,initial.x,initial.y,initial.z);
         const float rail=first.x+dir*.48f*heightAt(1,n,cam,initial.x,initial.y,initial.z);
         float gripX=rail-dir*h*.48f;
         if(j.stage==J::Grip){
@@ -527,11 +605,11 @@ bool comeHome(Journey& j,int i,Nest& n,State& s,float dt,Placement& p){
             if(t>=1)next(J::Mantle);
         }else{
             advance(.96f);
-            j.swing=doorMotion::open(t/.74f);
+            j.swing=j.opening(doorMotion::open(t/.74f));
             float reach=smooth((t-.35f)/.42f);
             float wrap=1.570796327f*smooth((t-.68f)/.32f);
             auto hold=gripOnPanel(hinge,j.swing,76+34*reach,wrap);
-            auto q=screen(hold.x,hold.y-22.5f,hold.z);
+            auto q=screenCentre(i,n,cam,hold.x,hold.y,hold.z);
             x=q.x;y=q.y;
             size=heightAt(1,n,cam,hold.x,hold.y,hold.z);
             j.wrap=smooth((t-.24f)/.72f);
@@ -544,6 +622,25 @@ bool comeHome(Journey& j,int i,Nest& n,State& s,float dt,Placement& p){
     p.project(p.x()+(x-p.x())*f,p.y()+(y-p.y())*f,0,0,
               std::max(20,int(std::lround(size))),false,true,false,0,900);
     return (j.stage==J::Leap||j.stage==J::Mantle)&&j.t>=1&&f==1;
+}
+bool usable(const terrain::Surface& edge,const terrain::Snapshot& data,const terrain::Options& options){
+    return terrain::horizontal(edge.kind)&&!edge.retiring&&edge.display>=0&&
+           edge.display<int(data.displays.size())&&
+           (!options.avoidFullscreen||!data.displays[edge.display].fullscreen);
+}
+// Recheck the whole pre-launch footprint with Doorway's margins if a
+// window shrinks under the pet. Graph indices can change between frames.
+int supportAt(const Journey& j,const Nest& n,const terrain::Ability& ability,
+              const terrain::Graph& map,const terrain::Snapshot& data,const terrain::Options& options){
+    if(!options.enabled)return -1;
+    const terrain::Doorway port{{j.portal.x,j.portal.y},n.leftDock()?1:-1,false};
+    for(int k=0;k<int(map.surfaces.size());++k){
+        const auto& edge=map.surfaces[k];
+        if(edge.hwnd!=j.ledge||edge.generation!=j.generation||!usable(edge,data,options))continue;
+        const auto pin=port.contact(ability,edge.a.x,edge.b.x,edge.a.y,edge.kind);
+        if(pin&&std::abs(pin->x-j.takeoff.x)<1.01&&std::abs(pin->y-j.takeoff.y)<2.1)return k;
+    }
+    return -1;
 }
 } 
 int Transit::target(int i,Monitor m,const Nest& n,int h){
@@ -559,7 +656,8 @@ int Transit::target(int i,Monitor m,const Nest& n,int h){
     int runway=int(std::max(3.4f*h,.48f*h+std::sqrt(3.75f*h*(drop+.3f*h))));
     int offset=room?(i?farSlot:nearSlot):(i?nearSlot:std::max(farSlot,runway));
     int edge=n.leftDock()?(room?n.rect.x+n.rect.w:m.left):(room?n.rect.x:m.right);
-    return std::clamp(edge+(n.leftDock()?offset:-offset),m.left+h,m.right-h);
+    const int margin=std::min(h,(m.right-m.left)/2);
+    return std::clamp(edge+(n.leftDock()?offset:-offset),m.left+margin,m.right-margin);
 }
 void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monitor primary,
              terrain::Ride& r,const terrain::Snapshot& data,const terrain::Graph& map,const terrain::Options& options){
@@ -572,6 +670,21 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
     const bool occupied=peer.site==Entering||peer.site==Returning||
         (peer.site==Leaving&&(other.atEdge()||other.stage==Journey::Unlatch||
                               other.stage==Journey::WalkOut||other.swing>0));
+    if(a.site==Approach){
+        if(!j.queued||n.bodyDrag||n.turning()||n.drawer.moving(s)||
+           (peer.site!=Entering&&peer.site!=Inside))j.courtesy=0;
+        j.queued=false;
+        // A queue can span a move from a shelf to a floor or a redock.
+        // Only this frame's validated takeoff may be inherited by entry.
+        j.limited=false;j.ledge=0;j.generation=0;
+    }
+    if(a.site==Entering&&!j.dropped&&(onThreshold(a)||j.stage==Journey::CloseLeaf)){
+        // A follower renews this claim only after validating a real takeoff.
+        auto& follower=route[1-i];
+        bool close=peer.site==Approach&&follower.queued&&!n.bodyDrag&&!n.turning()&&!n.drawer.moving(s);
+        j.holdForFollower(close,dt);
+        if(close)follower.courtesy=j.courtesy;
+    }
     j.total+=dt;
     auto defer=[&]{
         if(a.site==Entering)p.unbind();
@@ -579,19 +692,33 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
         j.reset();blockedUntil[i]=s.time+13;
         n.dirty=true;
     };
-    if(a.site==Entering&&!j.dropped&&!onThreshold(a)&&!j.limited&&(n.floating()||n.bodyDrag)){
-        defer();return;
-    }
-    if(a.site==Entering&&!j.dropped&&!onThreshold(a)&&j.limited){
-        auto pt=n.port();
-        bool support=!j.ledge;
-        for(const auto& floor:map.surfaces)if(floor.hwnd==j.ledge&&floor.generation==j.generation&&
-            terrain::horizontal(floor.kind)&&std::abs(floor.a.y-j.takeoff.y)<2.1&&
-            floor.a.x<=j.takeoff.x&&floor.b.x>=j.takeoff.x)support=true;
-        const bool launched=j.stage==Journey::Leap||j.stage==Journey::Climb||j.stage==Journey::Mantle;
-        if((!launched&&!support)||!n.floating()||n.drawer.moving(s)||
-            std::hypot(pt.x-j.portal.x,pt.y-j.portal.y)>.29f*j.startH){
-            defer();return;
+    if(a.site==Entering&&!j.dropped&&!onThreshold(a)){
+        const bool launched=(j.stage==Journey::Leap&&j.t>0)||j.stage==Journey::Climb||
+                            j.stage==Journey::Mantle||j.stage==Journey::CloseLeaf;
+        const bool moved=n.drawer.moving(s)||j.atEdge()!=(n.view==0);
+        // A committed edge arc uses its captured hinge. A room projection
+        // cannot follow the drawer through a change of renderer.
+        bool abort=n.bodyDrag||n.floating()!=j.limited||(moved&&!(j.atEdge()&&launched));
+        int pin=-1;
+        if(j.limited){
+            const auto gate=n.port();
+            abort|=std::hypot(gate.x-j.portal.x,gate.y-j.portal.y)>.29f*j.startH;
+            if(!launched){
+                pin=supportAt(j,n,r.ability(p,options),map,data,options);
+                const bool bareFloor=!j.ledge&&(!options.enabled||map.surfaces.empty())&&
+                    j.takeoff.y==primary.bottom&&j.takeoff.x>=primary.left&&j.takeoff.x<primary.right;
+                abort|=pin<0&&!bareFloor;
+            }
+        }
+        if(abort){
+            // If only the house moved, keep a planted pet on its real
+            // ledge. Never pull an airborne body back to that window.
+            const bool planted=pin>=0&&j.ledge&&std::abs(p.x()-j.takeoff.x)<=4&&
+                               std::abs(p.y()+.505f*p.height()-j.takeoff.y)<=3;
+            const terrain::Point foot{double(p.x()),j.takeoff.y};
+            defer();
+            if(planted)r.place(p,data,map,pin,foot);
+            return;
         }
     }
     if(a.site==Entering&&j.dropped)a.action=0;
@@ -645,8 +772,7 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
             };
             if(options.enabled)for(int k=0;k<int(map.surfaces.size());++k){
                 const auto& surface=map.surfaces[k];
-                if(options.avoidFullscreen&&data.displays[surface.display].fullscreen)continue;
-                if(terrain::horizontal(surface.kind))consider(k,surface.a.x,surface.b.x,surface.a.y);
+                if(usable(surface,data,options))consider(k,surface.a.x,surface.b.x,surface.a.y);
             }
             if((!options.enabled||map.surfaces.empty())&&!r.bound&&
                 p.x()>=primary.left&&p.x()<primary.right)
@@ -688,16 +814,32 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
             }
         }
         if(n.drawer.moving(s))return;
-        if(n.turning()||n.peeking||occupied)return;
+        if(n.turning()||n.peeking)return;
+        if(occupied){j.queued=peer.site==Entering&&!other.dropped;return;}
         if(r.bound)r.cancel(p);
         j.t=0;j.fromX=float(p.x());j.fromY=float(p.y());j.startH=float(p.height());
         j.scale=std::clamp(std::hypot(n.port().x-j.fromX,n.port().y-j.fromY)/560.f,.72f,6.5f);
         a.site=Entering;a.action=0;j.raise=true;j.stage=i?Journey::Grip:Journey::Pull;
         if(!n.view)doorStart(j,n,i,j.startH,j.fromX,j.fromY,true);
+        j.swing=j.courtesy;
     }
     if(a.site==Leaving){
         a.pose={};a.action=0;a.toyScale=0;a.toy=a.furniture=-1;
         if(j.stage==Journey::Stand&&!dismount(a,j,dt))return;
+        if(j.stage==Journey::WalkFloor&&(!n.view||j.landingX!=threshold(entrance)))j.swing=0;
+        if(j.recall&&!j.swing&&(j.stage==Journey::WalkFloor||j.stage==Journey::WalkLoft)){
+            // A dismount or descent must touch down first. Come to rest on
+            // that support without crossing a renderer or recording a visit.
+            j.speed=std::max(0.f,j.speed-850*dt);
+            j.roll*=std::exp(-17*dt);
+            if(j.speed>0||(!i&&std::abs(j.roll)>.01f)){
+                steps(a,j,i,0,std::copysign(1.f,j.gait),std::min(j.speed/150,1.f));
+                return;
+            }
+            a.site=Inside;a.intent=0;a.phase=a.weight=0;
+            j.reset();n.dirty=true;
+            return;
+        }
         if(j.stage==Journey::WalkLoft){
             if(walkTo(a,j,i,ladderX,loftDepth,dt))j.stage=Journey::Descend;
             return;
@@ -712,15 +854,18 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
         if(j.stage==Journey::WalkFloor){
             if(occupied)return;
             space::Floor map(s,i);
-            if(!n.view||j.landingX!=threshold(entrance))j.swing=0;
             const bool pull=n.view==2&&j.swing<1;
-            const float depth=pull?aisle:doorDepth;
-            auto waypoint=map.waypoint({a.x,a.depth},{entrance.x,depth});
+            const float depth=pull||j.recall?aisle:doorDepth;
+            // Before pushing the shutter back, return to the outside of
+            // its swept radius using the same obstacle-aware aisle.
+            const float x=entrance.x+(j.recall?clearance(i,j.landingX,1):0);
+            auto waypoint=map.waypoint({a.x,a.depth},{x,depth});
             if(!walkTo(a,j,i,waypoint.x,waypoint.y,dt)||n.drawer.moving(s))return;
-            if(std::hypot(a.x-entrance.x,a.depth-depth)>.25f)return;
-            if(n.peeking)return;
-            if(pull){
-                j.stage=Journey::Unlatch;j.t=0;j.fromX=a.x;j.landingX=threshold(entrance);
+            if(std::hypot(a.x-x,a.depth-depth)>.25f)return;
+            if(n.peeking||n.bodyDrag||n.turning())return;
+            if(pull||j.recall){
+                j.stage=Journey::Unlatch;j.t=j.recall?1.f:0.f;
+                j.fromX=entrance.x;j.landingX=threshold(entrance);
                 return;
             }
             if(n.view==2){
@@ -728,17 +873,20 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
                 return;
             }
         }else{
-            if(!throughDoor(a,j,i,dt)||n.drawer.moving(s))return;
-            if(threshold(entrance)!=j.landingX){j.stage=Journey::WalkFloor;return;}
+            if(!throughDoor(a,j,i,dt)||n.drawer.moving(s)||n.bodyDrag||n.turning())return;
+            if(j.recall||threshold(entrance)!=j.landingX){j.stage=Journey::WalkFloor;j.t=0;return;}
         }
         a.site=Returning;j.t=0;j.raise=true;j.scale=.95f;
         j.goal=dest;
         if(!n.view){
             doorStart(j,n,i,float(h),float(dest),primary.bottom-std::ceil(.505f*h),false);
         }else{
-            auto u=n.port();
-            j.startH=heightAt(i,n,NestCamera(s),a.x,a.worldY,a.depth);
-            j.fromX=u.x;j.fromY=u.y-j.startH*.5f;
+            const NestCamera cam(s);
+            const auto centre=screenCentre(i,n,cam,a.x,a.worldY,a.depth);
+            j.startH=heightAt(i,n,cam,a.x,a.worldY,a.depth);
+            j.fromX=centre.x;j.fromY=centre.y;
+            j.limited=n.floating()&&options.enabled&&!map.surfaces.empty();
+            j.portal=n.port();j.anchor=n.leftDock()?1.f:-1.f;
         }
     }
     if(!crossing(a))return;
@@ -758,35 +906,38 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
     const float x=j.dropped?j.landingX:threshold(entrance);
     const float y=j.dropped?ground(j.landingY):floor;
     const float z=j.dropped?j.landingDepth:doorDepth;
-    Point u=n.port();
-    if(j.dropped){
-        const auto pt=cam.project(x,y,z);
-        u={n.left-n.inset()+pt.x*n.scale,n.origin+pt.y*n.scale};
-    }
     if(enter&&!j.dropped){
         if(!comeHome(j,i,n,s,dt,p))return;
         j.stage=Journey::WalkIn;j.fromX=x;j.landingX=entrance.x;j.t=0;
-        j.handOut=false;a.action=-1;
+        j.handOut=false;j.courtesy=0;a.action=-1;
         finishInRoom(a,j,i,0);
         n.dirty=true;return;
     }
-    if(!enter&&n.floating()&&options.enabled&&!map.surfaces.empty()){
+    if(!enter&&j.limited){
         // Cross the threshold while still in contact with the house.
         // From release onward no camera/door transform can steer the pet.
-        const int dir=n.leftDock()?1:-1;
-        j.t=std::min(1.f,j.t+dt/(i?.36f:.29f));
-        const float k=smooth(j.t);
-        const int full=std::max(20,int(std::round(j.startH+(h-j.startH)*k)));
-        const float px=u.x+dir*(i?.43f:.55f)*full*k;
-        const float py=u.y-.505f*full;
-        p.project(px,py,0,0,full,false,true,false,0,900);
-        if(j.t<1||n.drawer.moving(s))return;
-        r.depart(p,{px,py},h,dir,map,data,options);
+        const auto u=n.port();
+        const bool detached=!n.floating()||n.bodyDrag||n.drawer.moving(s)||
+            std::hypot(u.x-j.portal.x,u.y-j.portal.y)>.29f*j.startH;
+        const bool canDepart=options.enabled&&!map.surfaces.empty()&&!data.displays.empty();
+        const int dir=int(j.anchor);
+        if(!detached&&canDepart){
+            j.t=std::min(1.f,j.t+dt/(i?.36f:.29f));
+            const float k=smooth(j.t);
+            const int full=std::max(20,int(std::round(j.startH+(h-j.startH)*k)));
+            const float px=j.fromX+(u.x+dir*(i?.43f:.55f)*full-j.fromX)*k;
+            const float py=j.fromY+(u.y-.505f*full-j.fromY)*k;
+            p.project(px,py,0,0,full,false,true,false,0,900);
+            if(j.t<1)return;
+        }
+        if(canDepart)r.depart(p,{double(p.x()),double(p.y())},p.height(),dir,map,data,options);
+        else p.unbind();
         a.site=Desktop;a.pose={};a.intent=0;j.reset();n.dirty=true;return;
     }
     const float endH=enter?heightAt(i,n,cam,x,y,z):h;
-    const float endX=enter?u.x:j.goal;
-    const float endY=enter?u.y-endH*.5f:float(primary.bottom-std::ceil(.505f*h));
+    const Point end=enter?screenCentre(i,n,cam,x,y,z):
+        Point{float(j.goal),float(primary.bottom-std::ceil(.505f*h))};
+    const float endX=end.x,endY=end.y;
     j.t=std::min(1.f,j.t+dt/j.scale);
     float f=smooth(j.t),lift=std::sin(3.14159265f*f);
     const float xr=j.fromX+(endX-j.fromX)*f;
@@ -807,41 +958,57 @@ void Transit::advance(int i,State& s,Nest& n,float dt,Placement& p,int dip,Monit
     j.reset();
 }
 void Transit::pose(int i,const State& s,Pose& p,OrbPoint& orb)const{
-    auto& a=s.pet[i];if(!crossing(a))return;
+    const auto& a=s.pet[i];
+    const auto& j=route[i];
+    if(!crossing(a)){
+        const auto& peer=s.pet[1-i];
+        const auto& leader=route[1-i];
+        if(a.site==Approach&&j.queued&&peer.site==Entering&&!leader.dropped&&
+           (onThreshold(peer)||leader.stage==Journey::CloseLeaf)&&leader.courtesy>0)
+            answerDoor(leader,i,doorFor(s).x>W/2?-1.f:1.f,p,orb);
+        return;
+    }
     float u=route[i].t,am=std::sin(u*3.14159265f),d=a.site==Entering?1.f:-1.f;
     if(doorFor(s).x>W/2)d=-d;
     p={};
-    const auto& j=route[i];
-    if(j.atEdge()){edgePose(j,i,a.site==Entering,p,orb);return;}
+    if(j.atEdge()){
+        edgePose(j,i,a.site==Entering,p,orb);
+        if(a.site==Entering&&j.stage==Journey::CloseLeaf)offerDoor(j,i,j.leaf.out,p);
+        return;
+    }
     if(a.site==Entering&&!j.dropped){
         p.gazeX=d*.62f;p.gazeY=.63f;
         if(!i){
-            orb.x+=(d*1.09f-orb.x)*j.orbitMix;orb.y+=(.79f-orb.y)*j.orbitMix;
-            orb.z+=(.55f-orb.z)*j.orbitMix;
+            arcTo(orb,{d*orbX,orbY,.55f},j.orbitMix);
             p.stretch=-.24f*j.charge;
             p.sway=-.06f*d*j.charge;
             if(j.stage==Journey::Pull){
-                p.roll=-d*.12f*am;p.gazeY=.33f+.58f*am;
+                p.roll=-d*.12f*am;p.gazeY=.33f+.58f*am+.30f*smooth((u-.65f)/.35f);
                 p.eyeWide+=.1f*am;
             }else if(j.stage==Journey::Leap){
                 p.stretch+=.16f*std::sin(3.14159f*std::min(1.f,u*2));
                 p.roll=-.34f*d*am;
-                p.gazeY=.65f-1.11f*u;
+                const float land=smooth((u-.76f)/.24f);
+                p.gazeX=d*(.62f-.12f*land);
+                p.gazeY=(.63f-1.09f*u)*(1-land);
             }
         }else{
-            float wave=std::sin(j.stride),grip=j.cling;
+            // Set both folds on the rim, then turn the face into the room.
+            // End on the first room pose even with an uneven last stride.
+            const float step=j.stage==Journey::Mantle?1-smooth(u/.26f):1.f;
+            float wave=std::sin(j.stride)*step,grip=j.cling;
             p.wallTurn=d*grip*(1-2*j.wrap)*1.5707963f;
-            p.tapLeft=grip*(.81f*std::max(0.f,wave)-.27f);
+            p.tapLeft=grip*(.81f*std::max(0.f,wave)-.27f-.01f*j.wrap);
             p.tapRight=grip*(.81f*std::max(0.f,-wave)-.27f);
-            p.stretch=grip*(-.052f+.052f*wave);
-            p.lag=grip*.39f*wave;p.bend=.058f*grip*std::cos(j.stride);
-            p.gazeX=d*(.44f+.26f*grip);p.gazeY=.43f*(1-grip);
+            p.stretch=grip*(-.052f+.052f*wave)*(1-j.wrap);
+            p.lag=grip*.39f*wave;p.bend=.058f*grip*std::cos(j.stride)*step;
+            p.gazeX=d*(.44f+.26f*grip-1.10f*j.wrap);p.gazeY=.43f*(1-grip);
             if(j.stage==Journey::Mantle){p.dab=.7f*am;p.rub=am*d;p.gazeY-=.73f*am;}
         }
         return;
     }
     if(route[i].dropped){p.stretch=.09f*am-.12f*std::pow(std::sin(3.14159f*std::max(0.f,(u-.72f)/.28f)),2);p.gazeY=-.42f*am;p.lag=-am*.24f;return;}
-    p.eyeOpen=1-.23f*am;p.gazeX=d*.52f;p.stretch=.13f*am;
+    p.eyeOpen=1-.23f*am;p.gazeX=d*.52f*smooth(u/.17f);p.stretch=.13f*am;
     if(i){
         p.bend=.23f*d*am;p.stretch-=.08f*am;p.lag=-.42f*am;
         p.tapRight=d>0?.82f*am:-.26f*am;p.tapLeft=d<0?.82f*am:-.28f*am;
@@ -855,7 +1022,9 @@ void Transit::pose(int i,const State& s,Pose& p,OrbPoint& orb)const{
     }else{
         p.roll=-.38f*am*d;p.sway=d*.06f*am;
         const float m=smooth(std::min(u,1-u)*6);
-        orb.x+=(d*(1.64f+.35f*am)-orb.x)*m;orb.y+=(.42f-orb.y)*m;orb.z+=.64f*m;
+        // The desktop crop is only .81 heights wide on each side.
+        // Lead with the same visible ball and allow for sway and radius.
+        arcTo(orb,{d*(orbX+.12f*am),orbY-.12f*am,.64f},m);
     }
 }
 }

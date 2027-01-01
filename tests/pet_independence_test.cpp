@@ -107,10 +107,10 @@ void patience(int lead){
     b.schedule(w,other,S(signals::EnjoyQuiet),Relax,13.f);
     assert(b.request(w,lead,Help));
     for(int k=0;k<60*11&&b.link.active();++k)room.tick(dt);
-    assert(b.stats.timeouts==1&&!b.link.active()&&b.prop.item<0);
-    assert(b.m[other].node.id==S(signals::EnjoyQuiet)&&b.m[other].node.t>7);
+    assert(b.stats.timeouts==0&&!b.link.active()&&b.prop.item<0);
+    assert(b.m[other].node.id==S(signals::EnjoyQuiet)&&b.m[other].node.t>0&&b.m[other].node.t<1);
     assert(w[other].motion.action()==Action::Rest&&!b.m[other].recall("中断",b.now));
-    assert(b.m[lead].recall("等待超时",b.now)>0);
+    assert(b.m[lead].recall("轻声收手",b.now)>0);
 }
 void pauses(int i){
     Lab room;

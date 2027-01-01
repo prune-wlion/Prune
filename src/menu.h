@@ -12,7 +12,7 @@ struct Config;
 struct BeatOptions;
 class Focus;
 class Stopwatch;
-inline constexpr int ResetTerrainPosition=136;
+inline constexpr int ResetTerrainPosition=136, GameStay=137;
 // Keep a stable list while the popup pumps animation and desktop events.
 // The owner supplies only candidate windows and checks their generation
 // again before applying a per-window exclusion.
@@ -41,6 +41,7 @@ struct TerrainMenu {
     std::function<unsigned(const terrain::WindowInfo&)> railCount;
     std::function<bool(HWND,const terrain::WindowInfo*)> preview{};
     std::function<bool(const terrain::WindowInfo&)> automatic{};
+    bool gameStay=false,fromTray=false;
 };
 // Called on the owner thread. pump advances the normal animation clock
 // and returns the timeout in milliseconds until the next update.

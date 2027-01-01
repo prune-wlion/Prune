@@ -27,7 +27,9 @@ inline Response score(const State& s,Weather sky,int actor,bool together,bool fr
     Response r;
     const bool zy=actor!=0;
     auto beat=[&](float a,float b,float c){return bell(u,a,b,c);};
-    auto cue=weatherCue(s,zy?.072:.146);
+    double delay=zy?.072:.146;
+    if(together&&sky==Shooting&&zy==front)delay+=.37+.46*std::max(0.,std::sin(std::floor(s.time/5.7)));
+    auto cue=paneCue(s,front,delay);
     const float signal=s.weather==sky?cue.strength:0;
     const float wave=std::sin(2*pi*u);
     const float swing=std::sin(4*pi*u);
@@ -162,7 +164,7 @@ inline Response score(const State& s,Weather sky,int actor,bool together,bool fr
         break;
     }
     case Shooting:{
-        float late=weatherCue(s,.36).strength,wish=beat(.62f,.78f,.92f);
+        float late=paneCue(s,front,.36).strength,wish=beat(.62f,.78f,.92f);
         if(!zy){r.follow=.65f*beat(.11f,.23f,.36f);r.wide=.23f*late;r.close=.91f*wish;point(.35f+.64f*trace,1.33f-.68f*wish,.96f,.17f*late);}
         else {r.follow=beat(.28f,.39f,.51f);r.right=.86f*signal;r.close=.96f*beat(.68f,.82f,.96f);r.lift=.69f*signal-.31f*wish;}
         break;
@@ -200,6 +202,10 @@ inline Response score(const State& s,Weather sky,int actor,bool together,bool fr
     const float yaw=angle+std::remainder(std::atan2(dx,depth)-angle,2*pi);
     const float elevation=std::atan2(p.worldY-26-(front?151.f:166.5f)-fall*(front?78.f:103.f),
                                      std::hypot(dx,depth));
+    if(together&&sky==Shooting&&zy!=front){
+        float call=std::max(0.f,paneCue(s,front,.49).strength-signal);
+        r.follow=std::max(r.follow,call*.93f);r.wide+=.19f*call;
+    }
     const float face=std::atan2(q.x-p.x,q.depth-p.depth);
     const float turn=ease((u-.03f)/.18f)*ease((.98f-u)/.18f);
     r.yaw=turn*(yaw+std::remainder(face-yaw,2*pi)*r.follow*(front?.67f:1.f));

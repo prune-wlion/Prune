@@ -141,6 +141,11 @@ void Badge::show(void* parent,const Stopwatch& timer,double now,int x,int y,int 
     if(!timer.active()&&!open()) return;
     Dial value;
     value.stopwatch=true;
+    if(timer.state()==1&&timer.elapsed(now)>0){
+        float s=60*timer.fraction(now);
+        if(s>59.56f)value.seam=-std::clamp((s-59.56f)/.44f,0.f,1.f);
+        else if(s<.42f)value.seam=1-s/.42f;
+    }
     value.state=timer.state();
     value.text=timer.label(now);
     value.fraction=timer.fraction(now);
@@ -236,7 +241,7 @@ void Badge::update(HWND parent,Dial value,double now,int x,int y,int petHeight,
     enableButtons(value.hot!=0);
     value.force=contactForce*(1-value.hover);
     if(value.force>0)value.touch=std::clamp((contactX-dest.x)*barWidth/size.cx-value.shift,15.f,195.f);
-    const bool refresh=value.force!=dial.force||value.touch!=dial.touch||!visible||w!=size.cx||height!=size.cy||oldAlpha!=alpha||
+    const bool refresh=value.seam!=dial.seam||value.force!=dial.force||value.touch!=dial.touch||!visible||w!=size.cx||height!=size.cy||oldAlpha!=alpha||
         value.captions.position!=dial.captions.position||value.state!=dial.state||value.text!=dial.text||value.style!=dial.style||
         value.round!=dial.round||value.rest!=dial.rest||value.hover!=dial.hover||value.shift!=dial.shift||
         value.hot!=dial.hot||value.pressed!=dial.pressed||value.pause!=dial.pause||

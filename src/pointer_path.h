@@ -7,11 +7,17 @@ namespace prune {
 // is sampled, never a system-wide history of pointer positions or buttons.
 struct PointerPath {
     struct Mark {float x=0,y=0,h=1;bool ready=false;};
+    float strength=0;
     struct Local {
+        float previous=0,energy=0;
+        bool sampled=false;
         int edge=0,brush=0,reversals=0;
         float edgeY=0,crossing=0,brushing=0,angle=0,arc=0,turning=0;
         bool ring=false;
         int trace(float x,float y,float dt,int pet) {
+            if(sampled&&dt>0)energy=std::max(energy*std::exp(-dt*4.6f),
+                std::min(1.f,std::abs(x-previous)/(.001f+13*dt)));
+            sampled=true;previous=x;
             const float rad=std::hypot(x,y-.67f);
             const float a=std::atan2(.67f-y,x);
             if(rad>=.245f&&rad<=.92f) {
@@ -81,6 +87,7 @@ struct PointerPath {
             if(!m.ready){local[i]={};continue;}
             float u=(x-m.x)/m.h,v=(m.y-y)/m.h;
             int id=local[i].trace(u,v,dt,i);
+            if(id>=0)strength=local[i].energy;
             if(id>=15||signal<0)signal=id;
             circling|=std::abs(local[i].arc)>1.35f;
             float dist=std::hypot(u,v);

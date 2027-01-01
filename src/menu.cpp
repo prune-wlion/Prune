@@ -89,7 +89,7 @@ struct TerrainMeasure { const wchar_t* name; int terrain::Options::*member; };
 constexpr TerrainToggle terrainFlags[]={
     {L"开启桌面探索",Hills,&terrain::Options::enabled},
     {L"自主探索",Leaf,&terrain::Options::autonomous},
-    {L"全屏应用避让",MonitorIcon,&terrain::Options::avoidFullscreen},
+    {L"游戏或全屏时回家",MonitorIcon,&terrain::Options::avoidFullscreen},
     {L"窗口侧边",Side,&terrain::Options::sides},
     {L"窗口底边",Under,&terrain::Options::underside},
     {L"屏幕侧边",Edges,&terrain::Options::screen}
@@ -543,6 +543,8 @@ struct Popup {
         switch(page) {
         case 0:
             title=little?L"zy":L"prune";
+            if(desktop.fromTray||desktop.gameStay)
+                add(GameStay,Home,L"游戏时留在家",Switch,desktop.gameStay);
             if(cfg.pass)add(Pass,Hand,L"恢复鼠标交互");
             if(little) add(Timer,Chrono,watch.state()==2?L"计时已暂停":L"计时");
             else add(Timer,Watch,timer.active()?(timer.state()==2?L"计时已暂停":
@@ -565,7 +567,7 @@ struct Popup {
             divider();
             for(int i=0;i<int(std::size(selections));++i) {
                 button(SelectBase+i,Box(7,y,width-14,34),Segments,
-                       little&&selections[i].member==&BeatOptions::focus?L"倒计时强度":selections[i].name);
+                       selections[i].name);
                 y+=34;
             }
             divider();
@@ -599,7 +601,9 @@ struct Popup {
             add(Login,Sunrise,L"开机自启动",Switch,startupEnabled(verify));
             add(TerrainPage,Hills,L"桌面探索",Row,false,exploration.enabled?L"开启":L"关闭");
             divider();
-            add(Reset,ResetArrow,L"恢复默认设置");
+            add(GameStay,Home,L"游戏时留在家",Switch,desktop.gameStay,
+                tray||verify?L"托盘恢复":L"托盘不可用",tray||verify);
+            add(Reset,ResetArrow,L"重置外观与交互");
             break;
         case TerrainPage:
             title=L"桌面探索";

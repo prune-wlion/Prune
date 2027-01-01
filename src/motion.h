@@ -53,6 +53,11 @@ public:
     float napRoll() const { return napRoll_; }
     void planNap(float seconds) { if(needsNapPlan())napLength_=seconds; }
     float napSeconds() const { return napLength_>0?napLength_:25.f+12.f*napRoll_; }
+    float restLeft() const { return action_==Action::Rest?(age_<13.f?13.f-age_:0.f):0.f; }
+    bool touchedAwake() const { return action_==Action::Wake&&woken_; }
+    void lookOnWake(int side,bool night,bool near);
+    int wakeSide() const { return wakeSide_; }
+    float wakeAge() const { return action_==Action::Wake?age_:-1.f; }
     bool rested() const { return action_==Action::Sleep && age_>=napSeconds(); }
 
     static constexpr float sleepAfter = 300.0f;
@@ -62,6 +67,8 @@ private:
     Action action_ = Action::Idle;
     unsigned rng_;
     float age_ = 0, quiet_ = 0, breath_ = 0, napLength_ = 0, napRoll_ = 0;
+    bool woken_=false,night_=false,peerNear_=false;
+    int wakeSide_=1;
     bool airborne_=false,pendingSleep_=false;
     float blinkIn_ = 0, tiltIn_ = 0, playIn_ = 0;
     float direction_ = 1, lean_ = 1;

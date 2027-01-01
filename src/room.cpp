@@ -808,7 +808,7 @@ void sculptFurniture(Solid& room,const Palette& p,const State& s,int i){
 struct Loose {size_t first,end;V pivot;};
 void contents(Solid& room,Solid& model,const State& s,int storage,std::vector<Loose>& parts){
     for(int i=0;i<ToyCount;++i){
-        if(toyStorage(i)!=storage)continue;
+        if(toyStorage(s,i)!=storage)continue;
         if(std::any_of(std::begin(s.pet),std::end(s.pet),[&](auto& a){return a.site==Inside&&a.toy==i;}))continue;
         auto q=toyHome(s,i);
         toy(model,i,0,0);
@@ -961,6 +961,24 @@ void ambient(Solid& m,const State& s,const MotionResponse& r,const Room::Feedbac
     leaf({-20,-60,7},.86f,.9f,9,3.3f,p.deep);
     leaf({7,-74,-3},1,.24f,12.4f,-6,p.leaf);
     leaf({20,-53,9},1.2f,.55f,9,-3,blend(p.sofa,p.deep,.51f));
+    auto& k=s.keepsakes;
+    float unfurl=k.watered?1.f:0.f;
+    for(auto& a:s.pet)if(a.site==Inside&&a.action==TendPlant)
+        unfurl=std::max(unfurl,step(a.phase,.38f,.95f));
+    if(unfurl>.001f){
+        leaf({3+20*unfurl,-34-29*unfurl,-7},.94f,.42f,1+6*unfurl,-3.6f,p.leaf);
+        if(k.watered&&s.lastDay>k.watered){
+            float open=k.carers==3?step(k.flourish,.31f,1.84f):0;
+            V bud={-8+1.9f*std::sin(1.61f*t)+reaction*2,-74,7};
+            m.rod(base,bud,1.25f,{p.deep},7);
+            for(int j=0;j<5;++j){
+                float theta=j*tau/5;
+                V offset=rotateZ({0,-1.72f-4.28f*open,0},theta);
+                m.ellipsoid(bud+offset,{2+1.44f*open,3+2.61f*open,2.65f},{blend(0xe79691,0xffe2cf,open)},{0,0,theta},10,6);
+            }
+            m.ellipsoid(bud+V{0,0,2.6f},{2.54f,2.54f,2},{gold},{},10,6);
+        }
+    }
     move(m,plant,{s.furniture[Plant].gx(),412,-50},{});
     float warm=std::min(1.f,(night?.32f:.18f)+pulse*(night?.60f:.23f)+activity(s,Lamp)*.7f);
     float sway=.1f*std::sin(t*1.97f)*strength+.085f*r.leaf.pos;
@@ -1051,6 +1069,21 @@ void Room::model(Solid& out,const State& s,bool foreground){
     }
     std::array<int,FurnCount> missing{};
     for(auto& a:s.pet)if(a.site==Inside&&a.toy>=0&&a.toy<ToyCount)missing[toyStorage(a.toy)]|=1<<a.toy;
+    for(auto& corner:s.keepsakes.spot)if(corner.toy>=0){
+        int item=corner.toy;
+        missing[toyStorage(item)]|=1<<item;
+        if(s.pet[0].toy==item||s.pet[1].toy==item)continue;
+        toy(data->part,item,0,0);
+        auto start=out.vertices.size();
+        appendSolid(out,data->part);
+        auto position=toyHome(s,item);
+        move(out,start,{position.x,412+position.y-s.furniture[Rug].y(),space::rackDepth(s,item)}, {},
+            .27f*space::sizeAtRest(item));
+        for(auto j=start;j<out.vertices.size();++j){
+            auto& mat=out.vertices[j].mat;
+            if(mat.finish!=Glow)mat.rgb=shade(s.phase,mat.rgb);
+        }
+    }
     for(int i=0;i<FurnCount;++i){
         if(i==Rug)continue;
         int load=i==Plant||i==Lamp?0:int(std::round(16*activity(s,i)));
@@ -1175,7 +1208,7 @@ bool Room::tap(const State& s,float px,float py,const Solid& fixed,const Solid& 
         }
     }
     if(best<=-540)return false;
-    data->knobs.tap(hit);
+    data->knobs.tap(hit);feedback.station=data->knobs.station;
     feedback.x=hit.x;feedback.y=hit.y;feedback.z=hit.z;
     feedback.c=c.c;feedback.d=c.d;feedback.cy=c.cy;feedback.sy=c.sy;
     feedback.age=0;++feedback.clicks;

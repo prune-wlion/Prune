@@ -77,6 +77,14 @@ void run(DWORD pid){
     focus=main;
     wait("restored original application",[&]{return top(main)!=0;});
     assert(top(main)!=first&&!top(other)&&d.automatic(a));
+    d.watch(top(main),0);
+    focus=other;
+    wait("occupied rail retired",[&]{return d.automatic(b)&&count(main)==1;});
+    assert(!d.interior(a)&&host(top(main)).retiring);
+    wait("departure deadline",[&]{return !count(main);});
+    d.watch(0,0);
+    focus=main;
+    wait("return after departure",[&]{return top(main)!=0;});
     // A user veto wins over every focus notification and timer.
     assert(d.authorize(a,false));
     step(true);pump(280);

@@ -60,6 +60,9 @@ class Beats {
     float finale=2;
     unsigned beat=0,cue=4;
     bool beanTurn=false,rightTurn=false;
+    float lastGap=0;
+    unsigned phrases=0;
+    int solo=2;
     static float level(int value) {return value==0?.46f:value==2?1.32f:1.f;}
     void trigger(unsigned who,float strength,float delay,const BeatOptions& o) {
         if(who&1) {
@@ -98,12 +101,17 @@ public:
                 who=beanTurn?2:1;
                 beanTurn=!beanTurn;
             } else if(o.mode==2) {
-                // A new phrase opens together. Single taps then trade sides,
-                // a run ends each group of four on a shared accent.
-                if(newPhrase)who=3;
+                // A matched downbeat sometimes resolves a call and answer.
+                if(newPhrase){
+                    bool match=lastGap>.82f&&quiet<3.5f&&std::abs(quiet-lastGap)<.16f*quiet;
+                    who=(!phrases||(match&&phrases%3==0))?3:3-solo;
+                    ++phrases;
+                }
                 else if(type==Activity::Click)who=2;
                 else if(density>.58f&&(beat&3u)==3u)who=3;
                 else who=(beat&1u)?2:1;
+                if(who!=3)solo=who;
+                lastGap=quiet;
                 if(who==3&&!newPhrase)gain*=1.10f;
             }
         }

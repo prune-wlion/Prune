@@ -285,8 +285,29 @@ FaceRig Take::apply(bool little,Pose& p,OrbPoint& orb)const{
 
 // Select only in a genuine gap. The two decks are deliberately not part of
 // Life's RNG, so changing a blink cannot change a planned route or a save.
+bool Actor::facing(const Pose& self,const Pose& peer,int side){
+    auto looking=[](const Pose& p,int d){
+        return p.eyeOpen>.23f&&std::cos(p.yaw)>.12f&&
+            d*(std::sin(p.yaw)+.28f*p.gazeX)>-.16f;
+    };
+    return looking(self,side)&&looking(peer,-side);
+}
+void Actor::invite(Pose& pose,OrbPoint& orb)const{
+    if(signal<=0)return;
+    float t=1.18f-signal;
+    auto ease=[](float u){u=std::clamp(u,0.f,1.f);return u*u*(3-2*u);};
+    float w=ease(t/.36f)*ease(signal/.49f);
+    pose.yaw+=signalSide*.29f*w;
+    pose.gazeX+=(signalSide*.85f-pose.gazeX)*w;
+    float arc=4*w*(1-w)*std::clamp(std::abs(orb.x-signalSide)-.34f,0.f,1.f);
+    orb.x+=(1.19f*signalSide-orb.x)*w;
+    orb.y=std::min(1.31f,orb.y+(.38f+.24f*std::sin(t*11)-orb.y)*w+.94f*arc);
+    orb.z+=(.61f-orb.z)*w;
+    float smile=ease((t-.65f)/.22f)*ease(signal/.31f);
+    pose.curl-=.78f*smile;pose.eyeOpen*=1-.49f*smile;
+}
 void Actor::tick(float dt,bool little,const life::Life& life,bool allowed,int side,bool together,
-                 bool sleepy,float phase,int hour,const Actor* other){
+                 bool sleepy,float phase,int hour,const Actor* other,bool seen){
     if(!rng){
         rng=life.seed^(little?0x734bce31u:0xa2bf3d91u);
         rng^=rng>>16;rng*=0x7feb352du;rng^=rng>>15;
@@ -301,6 +322,8 @@ void Actor::tick(float dt,bool little,const life::Life& life,bool allowed,int si
         if(std::abs(e.change)>.06f)wait=std::min(wait,.36f);
     }
     reply=std::max(0.f,reply-dt);
+    retry=std::max(0.f,retry-dt);
+    signal=std::max(0.f,signal-dt*(allowed&&together&&!sleepy?1:5));
     if(take.active()){
         take.age+=dt;
         if(!allowed||take.fade<1)take.fade-=dt*7.5f;
@@ -311,8 +334,16 @@ void Actor::tick(float dt,bool little,const life::Life& life,bool allowed,int si
     }
     wait-=dt;
     if(!allowed)return;
-    bool answering=together&&other&&other->take.active()&&other->take.age>.56f&&
-        other->take.age<.92f&&reply<=0&&other->reply<=0;
+    bool cue=together&&!sleepy&&other&&other->take.active()&&other->take.fade>.92f&&
+        other->take.age>.56f&&other->take.age<.92f&&reply<=0&&other->reply<=0;
+    if(!little&&cue&&!seen&&retry<=0){
+        signal=1.18f;signalSide=side;retry=8;
+    }
+    bool answering=cue&&seen;
+    if(!little&&signal>0&&seen&&together&&!sleepy&&other&&other->take.active()&&
+       other->take.fade>.92f&&other->reply<=0&&reply<=0&&signal<.91f)
+        answering=true;
+    if(signal>0&&!answering)return;
     if(wait>0&&!answering)return;
     const auto& n=m.needs;
     float mood=n[life::Mood],energy=n[life::Energy],quiet=n[life::Quiet],play=n[life::Play];

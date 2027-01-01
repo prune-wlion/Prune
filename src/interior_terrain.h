@@ -26,6 +26,7 @@ struct InteriorTracks {
         std::uint64_t missingSince=0;
         bool holdOnly=false; // obscured by a pet, requires a confirmed predecessor
         bool edgeOnly=false; // one intervening scan proved a single card edge
+        int gapDy=0; // observed neighbour displacement during a gap, never applied to a missing rail
     };
     std::vector<Track> tracks;
     Box client{};

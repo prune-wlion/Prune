@@ -50,13 +50,32 @@ struct Performance {
     int id=-1,sign=1;
     float elapsed=0,delay=0;
     int preview=-1;
+    float shiver=0;
     float stamp=0;
     PointerPath path;
-    std::array<unsigned char,15> replies{};
+    struct Response {
+        unsigned char used=0,previous=3,first=3;
+        int count=0;
+        float rest=30;
+    };
+    std::array<Response,15> replies{};
     int responseId(int gesture){
-        if(gesture>=15)return 65+gesture; // deliberate codes stay deterministic
-        auto& next=replies[gesture];
-        int variant=next;next=(next+1)%3;
+        if(gesture>=15)return 65+gesture;
+        auto& r=replies[gesture];
+        bool rapid=r.rest<4.8f;
+        int preferred=path.strength>.61f?2:rapid?1:0;
+        if(r.used==7){
+            r.used=0;
+            // Open the next set on a different answer even at a fixed tempo.
+            preferred=3-r.previous-r.first;
+        }
+        int variant=preferred;
+        for(int i=0;i<3;i++){
+            int v=(preferred+(r.count%2?2:1)*i)%3;
+            if(!(r.used&(1<<v))&&v!=r.previous){variant=v;break;}
+        }
+        if(!r.used)r.first=variant;
+        r.used|=1<<variant;r.previous=variant;++r.count;r.rest=0;
         return variant?120+10*(gesture/5)+5*(variant-1)+gesture%5:65+gesture;
     }
     TapCode clicks;
@@ -73,11 +92,12 @@ struct Performance {
             x+=dx*rate;y+=dy*rate;
         }
     } aim[2];
-    void stop(float wait=.45f) { id=-1;delay=wait;path={};elapsed=0;aim[0]=aim[1]={}; }
+    void stop(float wait=.45f) { shiver=0;id=-1;delay=wait;path={};elapsed=0;aim[0]=aim[1]={}; }
     void begin(int n,int direction){stop();id=n;sign=direction;clicks={};}
     bool active() const {return id>=0;}
     void tick(float dt,float x,float y,const Character& p,const Character& z,
               bool visible,bool follow,bool cancel){
+        for(auto& r:replies)r.rest=std::min(30.f,r.rest+dt);
         if(cancel||preview>=0){stop();return;}
         auto mark=[](const Character& pet) {
             const auto a=pet.motion.action();
@@ -100,7 +120,12 @@ struct Performance {
         }
         if(!follow||(delay-=dt)>0){path={};return;}
         int response=path.scan(dt,x,y,a,b,pair);
-        if(response>=0)begin(responseId(response),path.direction);
+        if(response>=0){
+            float recoil=response<15?std::max(path.strength,
+                replies[response].rest<4.8f?.62f:0.f):0.f;
+            begin(responseId(response),path.direction);
+            shiver=recoil;
+        }
     }
     int current(const Friendship& f) const {
         return preview>=0?preview:active()?id:
@@ -129,6 +154,13 @@ struct Performance {
           &Pose::tuck,&Pose::mouth,&Pose::irritation,&Pose::rub,&Pose::dab,
           &Pose::tapLeft,&Pose::tapRight,&Pose::orbPulse,&Pose::orbRadius})
             pose.*field+=w*(value.*field-pose.*field);
+        if(bean&&active()&&pointer(n)&&shiver>.01f){
+            const float startled=shiver*w*PointerMoves::ease((.57f-t)/.33f);
+            const float soften=w*PointerMoves::ease((t-.39f)/.24f)*PointerMoves::ease((1.23f-t)/.39f);
+            pose.bend+=.043f*(soften*x-startled*side);
+            pose.roll+=.106f*(startled*side-soften*x);
+            pose.tuck+=.19f*startled;pose.eyeWide+=.137f*startled;
+        }
         if(!bean){
             // A completed revolution is equivalent to zero, not a cue to
             // rewind the orbit during the final quarter-second.

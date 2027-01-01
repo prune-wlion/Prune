@@ -345,6 +345,170 @@ static InteriorPart visual(Window id,Box r,InteriorKind kind=InteriorKind::Card)
     p.supplemental=true;
     return p;
 }
+static InteriorPart tile(Window id,Box r,int pattern=0){
+    auto part=visual(id,r);
+    if(pattern)for(unsigned i=0;i<part.contour.size();++i)
+        part.contour[i]=std::uint16_t(pattern*10+i);
+    return part;
+}
+// Two pets in a column where none of the six bands distinguish the
+// cards. The second column has useful patterns. A nearby fixed sidebar
+// has the same width but no matching rows across the gutter.
+static void reverseGrid(int hz,int dpi){
+    Lab a(dpi);
+    auto page=[&](int dy,int n){
+        a.frame.parts.clear();
+        for(int i=0;i<4;++i)for(int j=0;j<2;++j){
+            const int y=94+157*i+dy;
+            if(y<=0||y+90>710)continue;
+            auto part=tile(1+a.frame.parts.size(),a.area(45+j*240,y,200,90),j?i+1:0);
+            part.holdOnly=!j&&(i==1||i==2)&&n%7==2;
+            a.frame.parts.push_back(part);
+        }
+        a.frame.parts.push_back(tile(98,a.area(730,408,200,90)));
+        if(n%2)std::reverse(a.frame.parts.begin(),a.frame.parts.end());
+    };
+    auto at=[&](int x,int y){
+        auto r=a.area(x,y,200,90);
+        return a.at(r.left,r.top);
+    };
+    page(0,0);a.publish();
+    const auto plum=at(45,408),zy=at(45,251),fixed=at(730,408);
+    assert(plum&&zy&&fixed&&plum!=zy);
+    // Include reversals by exactly one row and by just over half a row.
+    const int offsets[]={-118,39,-44,57,-100,-12,104,0,0,101,18,-83,0};
+    for(int n=0;n<8*hz;++n){
+        const int dy=offsets[n%std::size(offsets)];
+        page(dy,n);
+        a.frame.sampledMs=1000+1000*n/hz;
+        a.frame.watch=a.tracks.watch(plum,zy);
+        a.motion();
+        if(n%5==1)a.update(true); // same motion sample delivered with a full survey
+        assert(at(45,408+dy)==plum&&at(45,251+dy)==zy&&at(730,408)==fixed);
+    }
+}
+static void missingCard(){
+    Lab a;
+    auto frame=[&](int dy,bool visible){
+        a.frame.parts={tile(11,a.area(55,185+dy,200,90),1),tile(12,a.area(55,595+dy,200,90),2)};
+        if(visible)a.frame.parts.push_back(tile(13,a.area(55,390+dy,200,90)));
+    };
+    frame(0,true);a.publish();
+    const auto token=a.list()[2].hwnd;
+    frame(-78,false);
+    a.frame.sampledMs=1000;a.frame.watch=a.tracks.watch(token,0);
+    a.motion();a.update(true);
+    // The neighbour evidence is for matching only. A missing top cannot
+    // move the rider, publish walls or count the same displacement twice.
+    const auto hold=a.tracks.watch(token,0).slots[0];
+    assert(hold.token==token&&hold.box.top==390&&a.list().back().edges==Rail&&!a.list().back().sliding);
+    auto expired=a;
+    frame(-134,true);
+    a.frame.sampledMs=1089;a.frame.watch=a.tracks.watch(token,0);
+    a.motion();
+    assert(a.tracks.watch(token,0).slots[0].box.top==256);
+    expired.frame=a.frame;expired.frame.sampledMs=1090;
+    expired.frame.parts.back().rect=a.area(55,379,200,90);
+    expired.motion();
+    assert(!expired.tracks.watch(token,0).active());
+    // A confirmed departure must release even if it is the first
+    // displacement, or the previous sample moved in the other direction.
+    for(bool up:{false,true})for(bool reverse:{false,true}){
+        Lab b;
+        auto page=[&](int offset){
+            b.frame.parts.clear();
+            for(int i=0;i<3;++i){
+                int y=(up?61+200*i:610-200*i)+offset;
+                if(y>0&&y+90<=710)b.frame.parts.push_back(tile(77+i,b.area(55,y,200,90),i+1));
+            }
+        };
+        page(reverse?(up?-9:9):0);b.publish();
+        const auto key=b.list().front().hwnd;
+        if(reverse){page(0);b.motion();}
+        page(up?-105:105);b.frame.watch=b.tracks.watch(0,key);b.frame.sampledMs=1000;b.motion();
+        assert(!b.tracks.watch(0,key).active());
+    }
+}
+static void separatePanes(){
+    Lab a;
+    auto page=[&](int offset){
+        a.frame.parts.clear();
+        for(int i=0;i<4;++i){
+            const int y=94+i*157;
+            a.frame.parts.push_back(tile(i+1,a.area(45,y,200,90)));
+            if(y+offset>0&&y+offset+90<=710)
+                a.frame.parts.push_back(tile(i+10,a.area(285,y+offset,200,90),i+1));
+        }
+    };
+    page(0);a.publish();
+    const auto fixed=a.area(45,408,200,90);
+    const auto key=a.at(fixed.left,fixed.top);
+    assert(key);
+    for(int offset:{-157,0,157,0,-118,0,101,0}){
+        page(offset);a.frame.watch=a.tracks.watch(key,0);a.motion();
+        assert(a.at(fixed.left,fixed.top)==key);
+    }
+}
+static void missingNeighbour(){
+    Lab a;
+    a.frame.client=a.area(0,0,1000,1100);
+    auto page=[&](int dy){
+        a.frame.parts.clear();
+        for(int i=0;i<6;++i)for(int j=0;j<2;++j){
+            const int y=80+157*i+dy;
+            if((i==2&&j)||y+90>1100)continue;
+            a.frame.parts.push_back(tile(1+a.frame.parts.size(),a.area(45+j*240,y,200,90),j?i+1:0));
+        }
+    };
+    page(0);a.publish();
+    const auto r=a.area(45,394,200,90);
+    const auto key=a.at(r.left,r.top);
+    assert(key);
+    // The right-hand card on this row was missing in both scans.
+    // Rows on either side still show the same measured translation.
+    for(int dy:{206,0,110,0}){
+        page(dy);a.frame.watch=a.tracks.watch(0,key);a.motion();
+        assert(a.at(r.left,r.top+dy)==key);
+    }
+}
+static void oneEdgeReversal(){
+    for(int test=0;test<3;++test){
+        Lab a;
+        a.frame.parts={tile(7,a.area(55,205,200,90),1)};a.publish();
+        const auto key=a.list().front().hwnd;
+        a.frame.parts.front().rect=a.area(55,225,200,90);a.motion();
+        a.frame.watch=a.tracks.watch(key,0);a.frame.sampledMs=1000;
+        auto& pin=a.frame.watch.slots[0];pin.located=true;pin.dy=-75;
+        // Only the actual (reversed) line can confirm the top. A different
+        // rule in the old direction and a foreign cover both force release.
+        a.frame.parts={visual(17,a.area(55,test==0?245:150,200,1),InteriorKind::Seam)};
+        if(test==1)a.frame.covers.push_back(a.area(55,148,200,6));
+        a.motion();
+        assert(a.tracks.watch(key,0).active()==(test==2));
+        if(test==2){
+            assert(a.tracks.watch(key,0).slots[0].box.top==150);
+            assert(a.list()[0].edges==Rail&&a.list()[0].sliding);
+        }
+    }
+}
+static void gapLimits(){
+    for(bool seam:{true,false}){
+        Lab a;
+        auto line=[&](int y){return visual(1000+y,a.area(25,y,200,1),InteriorKind::Seam);};
+        if(seam)a.frame.parts={line(610),line(40),line(45)};
+        else a.frame.parts={tile(9,a.area(25,610,200,90))};
+        a.publish();
+        const auto token=a.list().front().hwnd;
+        a.frame.watch=a.tracks.watch(token,0);a.frame.sampledMs=1000;
+        a.frame.watch.own={a.area(15,600,230,100)};
+        a.frame.parts.clear();
+        const auto limit=seam?visualSeamsPerAxis:visualCardLimit;
+        for(int i=0;i<int(limit);++i)
+            a.frame.parts.push_back(seam?line(40+5*i):tile(i+1,a.area(5+(i%8)*125,40+85*(i/8),115,65)));
+        a.motion();
+        assert(a.tracks.tracks.size()==limit&&!a.tracks.watch(token,0).active());
+    }
+}
 static void scrolling(int dpi){
     Lab a(dpi);
     const auto bar=InteriorPart{11,InteriorKind::Toolbar,a.area(16,22,885,35),true,{},22};
@@ -487,6 +651,8 @@ int main(){
     for(int dpi:{96,120,144,168,192,288,384}){status(dpi);localDocks(dpi);lift(dpi);}
     reorder();resize();structuralSeams();
     for(int dpi:{96,120,144,168,192,288,384}){scrolling(dpi);croppedCards(dpi);popups(dpi);}
+    for(int dpi:{96,120,144,168,192,288,384})for(int hz:{30,60,144})reverseGrid(hz,dpi);
+    missingCard();oneEdgeReversal();gapLimits();separatePanes();missingNeighbour();
     ambiguityAndDropout();
     std::cout<<"PASS interior geometry: 96-384 DPI, stable UIA reorder, docking, status rails, masks, timeout, resize, scrolling cards, popups"<<std::endl;
 }

@@ -24,6 +24,9 @@ struct Night {
         bool adjusting=false;
         slumber::Style style=slumber::Classic;
         slumber::Stage stage{};
+        unsigned firstUp=0; // 1 Prune, 2 zy. Only the waking actor moves.
+        float hush=0;
+        float offsetP=0,offsetZ=0;
         bool shared() const {return kind==Sofa||kind==Bonnet;}
         bool cap() const {return kind==Stars||kind==Bonnet;}
         bool animating() const {return kind&&(adjusting||time<(shared()?6.65f:style?4.25f:3.34f)||out>0);}
@@ -63,19 +66,72 @@ struct Night {
                 std::max(0.f,.63f*(partner-height)-.214f*partner);
             return int(std::lround(seat*enter(.74f,1.87f)*(1-ramp(out,.03f,.81f))));
         }
+        float quietWake(bool bean,Pose& p)const{
+            if(!hush||firstUp!=(bean?2u:1u))return 0;
+            auto beat=[&](float a,float b,float c,float d){
+                return hush*ramp(out,a,b)*(1-ramp(out,c,d));
+            };
+            const float toward=bean?-side:side;
+            const float catchBreath=beat(.06f,.29f,.35f,.68f);
+            const float check=beat(.26f,.48f,.61f,.91f);
+            const float lower=beat(.46f,.65f,.68f,.90f);
+            // Catch the stretch mid-yawn, then check the other pillow.
+            // Keep the same contact point through the little bow.
+            const Pose previous=p;
+            p.stretch-=.052f*catchBreath+.025f*lower;
+            p.pitch-=.12f*catchBreath+.065f*lower;
+            p.roll+=toward*(.105f*catchBreath-.055f*check);
+            p.eyeOpen+=check*(.72f-p.eyeOpen);
+            p.gazeX+=check*(.93f*toward-p.gazeX);
+            p.gazeY+=check*(-.34f-p.gazeY);
+            p.yaw+=check*(.34f*toward-p.yaw);
+            if(bean){
+                // The outer pad pauses in mid-air. Plant the near one
+                // first, letting the outer one down without a second tap.
+                float& outer=toward>0?p.tapLeft:p.tapRight;
+                float& inner=toward>0?p.tapRight:p.tapLeft;
+                outer+=beat(.09f,.28f,.43f,.71f)*(.94f-outer);
+                outer+=lower*(-.24f-outer);
+                inner+=beat(.07f,.28f,.62f,.91f)*(-.4f-inner);
+                p.mouth+=catchBreath*(.74f-p.mouth);
+                p.lag-=.21f*lower;
+            }
+            slumber::keepSeat(p,previous,bean,bean?stage.k:stage.h);
+            return bean?0:beat(0,.42f,.45f,.92f);
+        }
+        void positionHand(const Pose& p,OrbPoint& ball,OrbPoint hand,float weight,float cover)const{
+            if(cover>0){
+                // Cover the yawn, then withdraw on the outward side. Blend
+                // targets first so the satellite only takes one arc home.
+                weight=weight*(1-cover)+cover;
+                float slip=ramp(out,.34f,.76f),w=cover/weight;
+                hand.x+=w*(-side*(.19f+.68f*slip)-hand.x);
+                hand.y+=w*(-.21f+.42f*slip-hand.y);
+                hand.z+=w*(1.13f-hand.z);
+            }
+            slumber::guide(ball,hand,weight);
+            slumber::clearHand(ball,p,weight);
+            // The native shader also applies the plum's lift, shear
+            // and a fraction of the stretch to the orbital hand.
+            float dx=.52f*p.sway+p.bend,dy=2*p.lift+1.25f*p.stretch;
+            float r=orbRadius*(1+p.orbPulse);
+            float width=std::clamp(1.62f-3.f/stage.h,1.5f,1.56f);
+            ball.x=std::clamp(ball.x,-width+r-dx,width-r-dx);
+            ball.y=std::clamp(ball.y,-1.39f+r-dy,1.83f-r-dy);
+        }
+        float napPose(bool bean,Pose& base,const slumber::Duet& nap)const{
+            slumber::blend(base,bean?nap.z:nap.p,enter(0,.38f)*strength());
+            float cover=quietWake(bean,base);
+            base.sway+=bean?offsetZ:offsetP;
+            return cover;
+        }
         void apply(bool bean,Pose& base,OrbPoint& ball)const{
             if(style!=slumber::Classic){
                 auto nap=slumber::sample(style,time,out,side,stage);
-                float w=enter(0,.38f)*strength();
-                slumber::blend(base,bean?nap.z:nap.p,w);
+                float cover=napPose(bean,base,nap);
                 if(!bean){
-                    slumber::guide(ball,nap.hand,nap.reach*w);
-                    // The native shader also applies the plum's lift, shear
-                    // and a fraction of the stretch to the orbital hand.
-                    float dx=.52f*base.sway+base.bend,dy=2*base.lift+1.25f*base.stretch;
-                    float r=orbRadius*(1+base.orbPulse);
-                    ball.x=std::clamp(ball.x,-1.56f+r-dx,1.56f-r-dx);
-                    ball.y=std::clamp(ball.y,-1.39f+r-dy,1.83f-r-dy);
+                    nap.hand.x+=1.48f*offsetP;
+                    positionHand(base,ball,nap.hand,nap.reach*enter(0,.38f),cover);
                 }
                 return;
             }
@@ -161,6 +217,8 @@ struct Night {
                 &Pose::curl,&Pose::mouth,&Pose::lag,&Pose::tuck,&Pose::tapLeft,&Pose::tapRight,
                 &Pose::orbPulse,&Pose::irritation,&Pose::rub,&Pose::dab})
                 base.*field+=w*(p.*field-base.*field);
+            float cover=quietWake(bean,base);
+            if(cover>0)positionHand(base,ball,{},0,cover);
         }
     };
     Track plum,bean;
@@ -185,29 +243,59 @@ struct Night {
         bool b=!(reserved&2)&&both&&z.asleep()&&!z.pos.dragging()&&!z.pos.moving();
         const bool dragP=p.motion.action()==Action::Drag,dragZ=z.motion.action()==Action::Drag;
         const unsigned mask=unsigned(a)+2u*unsigned(b);
+        auto adjacent=[&](float reach){
+            const int distance=std::abs(p.pos.x()-z.pos.x());
+            return p.pos.sameScreen(z.pos)&&
+                std::abs(p.pos.y()+.5f*p.pos.height()-z.pos.y()-.5f*z.pos.height())<3&&
+                distance>=.90f*Friendship::contact(p,z)&&distance<=reach*Friendship::gap(p,z);
+        };
+        // A shared mattress can fold away after either actor wakes. The
+        // same gesture also works for two nearby, independent cushions.
+        if(active()&&(mask!=3||plum.hush||bean.hush)){
+            const bool nearby=both&&!reserved&&!dragP&&!dragZ&&!p.pos.moving()&&!z.pos.moving()&&
+                !p.pos.dragging()&&!z.pos.dragging()&&adjacent(1.4f);
+            if(nearby&&(mask==1||mask==2)){
+                const bool little=mask==1;
+                auto& bed=little&&!plum.shared()?bean:plum;
+                const auto& other=forActor(!little);
+                const auto& awake=little?z:p;
+                if(bed.kind&&other.kind&&bed.side==side&&!bed.animating()&&!other.animating()&&
+                   awake.motion.action()==Action::Wake&&!awake.motion.touchedAwake()){
+                    bed.firstUp=little?2:1;
+                    bed.hush=1;
+                }
+            }
+            for(auto* bed:{&plum,&bean})if(bed->hush){
+                const auto& awake=bed->firstUp==1?p:z;
+                if(!nearby||side!=bed->side||awake.motion.action()!=Action::Wake||awake.motion.touchedAwake())
+                    bed->hush=0;
+                else if(mask!=3-bed->firstUp||bed->hush<1)
+                    bed->hush=std::max(0.f,bed->hush-dt/.15f);
+            }
+        }
         finishing&=mask;
         if(plum.shared()&&mask!=3)finishing|=mask;
         if(plum.shared()&&(!both||dragP||dragZ||!p.pos.sameScreen(z.pos)))plum={};
         if(dragP)plum={};
         if(!both||dragZ)bean={};
-        bool together=a&&b&&p.pos.sameScreen(z.pos)&&
-            std::abs(p.pos.y()+.5f*p.pos.height()-z.pos.y()-.5f*z.pos.height())<3&&
-            std::abs(p.pos.x()-z.pos.x())<=1.21f*Friendship::gap(p,z)&&
-            std::abs(p.pos.x()-z.pos.x())>=.90f*Friendship::contact(p,z);
+        bool together=a&&b&&adjacent(1.21f);
         // "Sleep together" can also arrive directly from the menu with
         // no move ticket. Never shift the windows to force a shared pose.
         if(together&&!active()&&!finishing&&f.scene==Friendship::Nap&&
            (f.act==MoveDeck::SleepBoth||f.act==MoveDeck::TwinCap||f.act<0)) {
             plum={f.act==MoveDeck::TwinCap?Bonnet:Sofa,0,0,side};
             plum.style=album.draw(2);
+            plum.stage.recallCatch=album.recallCatch;plum.stage.dreamSeed=album.random;
         }
         if(!plum.kind&&a&&!(finishing&1)){
             plum={Pillow,0,0,side};
             plum.style=album.draw(0);
+            plum.stage.recallCatch=album.recallCatch;plum.stage.dreamSeed=album.random;
         }
         if(!plum.shared()&&!bean.kind&&b&&!(finishing&2)){
             bean={Stars,0,0,side};
             bean.style=album.draw(1);
+            bean.stage.recallCatch=album.recallCatch;bean.stage.dreamSeed=album.random;
         }
         if(plum.kind==Pillow){
             // Fold just the occupied armrest if zy is asleep, pinned by a
@@ -226,7 +314,25 @@ struct Night {
         if(plum.shared()){
             int h=p.pos.height(),k=z.pos.height();
             plum.stage={float(h),float(k),float(std::abs(p.pos.x()-z.pos.x())),
-                        float(plum.support(h,k)),float(plum.support(k,h))};
+                        float(plum.support(h,k)),float(plum.support(k,h)),false,
+                        plum.stage.recallCatch,plum.stage.dreamSeed};
+            plum.offsetP=plum.offsetZ=0;
+            // A close pair loses clearance if the two safe poses are
+            // independently faded into the actors' ordinary wake motions.
+            // Resolve that short transition once, without moving a window.
+            if(plum.style&&plum.side==side&&(plum.time<.38f||plum.out>0)&&
+               plum.stage.apart<=Friendship::gap(p,z)){
+                Pose fruit=p.pose(),octo=z.pose();
+                auto nap=slumber::sample(plum.style,plum.time,plum.out,plum.side,plum.stage);
+                plum.napPose(false,fruit,nap);plum.napPose(true,octo,nap);
+                float x=fruit.sway,y=octo.sway;
+                float w=plum.enter(0,.22f)*(1-Track::ramp(plum.out,.52f,.92f));
+                slumber::separate(fruit,octo,plum.side,plum.stage,w);
+                plum.offsetP=fruit.sway-x;plum.offsetZ=octo.sway-y;
+            }
+        }else{
+            if(plum.kind)plum.stage.h=float(p.pos.height());
+            if(bean.kind)bean.stage.k=float(z.pos.height());
         }
     }
     const Track& forActor(bool little) const {return little&&!plum.shared()?bean:plum;}

@@ -17,6 +17,43 @@ struct DoorPose {
     float reach=0,depth=0,height=0,center=0,above=0;
     bool onJamb=false;
 };
+// Pointer coordinates are relative to the centre of the opening, in door
+// heights. A glance blends over any visit without releasing its support.
+struct PeekLook {
+    float attention=0,up=0,away=0,startle=0;
+    bool noticed=false;
+    void sample(float age,float distance,float y,float dt){
+        float alpha=1-std::exp(-12.f*dt);
+        float goal=(age>.88f&&age<6.15f)?std::clamp((1.85f-distance)/1.16f,0.f,1.f):0.f;
+        if(!noticed&&goal>.42f){noticed=true;startle=1;}
+        attention+=(goal-attention)*alpha;
+        up+=(std::clamp(y,-1.f,1.f)*goal-up)*alpha;
+        away+=((noticed&&goal<.08f?1.f:0.f)-away)*alpha;
+        startle=std::max(0.f,startle-dt*1.41f);
+    }
+    void play(DoorPose& key,int i,float out)const{
+        auto& b=key.pose;
+        float w=key.reach,look=attention*w,back=away*w;
+        const float shy=std::sin(startle*3.141593f)*look;
+        b.gazeX+=(out-b.gazeX)*look*.82f;
+        b.gazeX+=(-out-b.gazeX)*back*.84f;
+        b.gazeY+=w*up*.78f-b.gazeY*.7f*look;
+        b.pitch+=.19f*up*w;b.yaw-=out*.94f*back;
+        b.eyeWide+=.32f*look;b.eyeOpen*=1-.58f*shy;
+        if(i){
+            key.center-=key.height*(.26f*shy+.095f*back);
+            b.bend+=out*(.042f*look-.089f*shy);
+            b.lag+=.48f*shy;b.tuck+=.075f*shy;
+            (out>0?b.tapRight:b.tapLeft)+=.4f*(look-shy);
+        }else{
+            key.hand.x+=(out*1.27f-key.hand.x)*look;
+            key.hand.y+=(.36f-key.hand.y)*look+.39f*up*w;
+            key.hand.z+=(.74f-key.hand.z)*look;
+            b.orbPulse+=.18f*look;
+            b.roll+=out*.19f*back;
+        }
+    }
+};
 inline DoorPose doorPose(int id,int actor,float u,float out=1){
     DoorPose r;
     if(id<0||id>=doorCount||!std::isfinite(u)||u<0||u>1||actor<0||actor>1||

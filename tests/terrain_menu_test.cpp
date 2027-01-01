@@ -202,7 +202,7 @@ void interact(HWND owner,bool little) {
             else ui.click(110,229);
             break;
         case 1:
-            ui.page(325);ui.click(110,260);break;
+            ui.page(356);ui.click(110,260);break;
         case 2:
             ui.page(386);
             ui.click(198,64);ui.click(198,95);ui.click(198,126);
@@ -378,7 +378,7 @@ void interact(HWND owner,bool little) {
             break;
         case 17:
             ui.key(VK_BACK);break;
-        case 18:ui.page(325);ui.click(112,260);break;
+        case 18:ui.page(356);ui.click(112,260);break;
         case 19:
             ui.click(198,301);
             assert(!debug);

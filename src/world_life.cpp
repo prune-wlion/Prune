@@ -470,14 +470,18 @@ void WorldLife::consider(State& s,life::Life& life,int i){
         if(a.plan.act==action){a.plan.front=front;a.plan.sky=s.weather;}
         if(!hushed)offer(playsAt[weatherToy[w]],weatherToy[w],toyAct(weatherToy[w]),.78f+.21f*seek);
     }
-    if(!quiet(s)&&random()<.055f+.22f*m.traits[life::Mischief]&&n[life::Curiosity]>.42f)
-        offer(Chest,Spindle,Search,1.12f+.15f*seek);
+    if(!hushed&&s.time>=a.searchAfter&&n[life::Curiosity]>.29f){
+        for(auto& corner:s.keepsakes.spot)if(corner.toy>=0){
+            offer(toyStorage(corner.toy),corner.toy,Search,1.08f+.21f*seek);
+        }
+    }
     // The common rug is a real reservation. A nearby nap or demonstration
     // leaves the floor quiet and never displaces a sleeping companion.
     if(!hushed&&s.time>=a.nextPlay&&n[life::Energy]>.18f&&b.plan.place!=Rug&&
        q.play<0&&b.next.place!=Rug&&q.toy<0&&random()<(s.open?.68f:.42f))
         offer(Rug,-1,CozySolo,.76f+.32f*play+.22f*seek+.15f*s.open);
     for(int k=0;k<ToyCount;++k){
+        if(s.keepsakes.where(k)>=0)continue;
         const bool calm=k==Book||k==Shell||k==Flower||k==Lantern||k==Star;
         if(quiet(s)&&!calm)continue;
         float u=calm?.37f*seek+.31f*rest:.46f*play+.25f*seek;
@@ -511,7 +515,7 @@ bool WorldLife::approach(State& s,int i,float x,float y,int place,float tempo){
     auto& p=s.pet[i];auto& a=r[i];
     int here=tierAt(p.y),there=tierAt(y);
     const float floor=floorY(here);
-    const float contact=place>=0&&place<FurnCount?supportZ[place]:travelDepth(place,x,door.y);
+    const float contact=a.plan.card?-125.f:place>=0&&place<FurnCount?supportZ[place]:travelDepth(place,x,door.y);
     if(std::abs(x-p.x)<.5f&&std::abs(y-p.y)<.5f&&std::abs(p.depth-contact)<.5f)return true;
     p.furniture=-1;
     if(std::abs(p.y-floor)>.5f){
@@ -538,7 +542,7 @@ bool WorldLife::approach(State& s,int i,float x,float y,int place,float tempo){
             a.pause=.15f;return false;
         }
     }
-    float targetZ=travelDepth(place,target,ground);
+    float targetZ=a.plan.card&&!transit?-125.f:travelDepth(place,target,ground);
     if(here!=0){
         space::Floor map(s,i);
         auto& other=s.pet[1-i];auto& busy=r[1-i];
@@ -630,6 +634,19 @@ void WorldLife::route(State& s,life::Life& life,int i){
     // Sample at the start of each leg. Never retime a trajectory that the
     // companion already checked against its own swept footprint.
     float tempo=s.autonomous&&!a.plan.direct?life.m[i].walkingTempo(life.activity):1.f;
+    if(a.plan.card){
+        if(!s.watchingRoom()||!s.souvenirDue||s.invitation||p.intent){
+            a.plan={};a.pause=.38f;return;
+        }
+        // Adjacent landings below the pinned photograph. Keep the first
+        // visitor's spot clear when the other resident arrives much later.
+        const float x=i?205.f:261.f;
+        a.plan.floor=1;a.plan.berth=short(x);
+        if(!approach(s,i,x,door.y,Plant,tempo))return;
+        a.face=i?1:-1;p.furniture=-1;a.working=true;
+        begin(s,i,Polish,i?3.84f:2.85f,p.x,p.y);
+        return;
+    }
     if(a.plan.place==FurnCount){
         const bool greet=a.plan.act==Beckon;
         if(!greet&&(!doorAvailable(s)||life.m[i].needs[life::Energy]<.21f)){
@@ -653,7 +670,8 @@ void WorldLife::route(State& s,life::Life& life,int i){
     const bool put=p.toy>=0&&p.toy!=a.plan.item;
     const bool get=!put&&a.plan.item>=0&&p.toy<0&&a.plan.act!=Search;
     const int item=put?p.toy:a.plan.item;
-    const int place=put||get?toyStorage(item):a.plan.place;
+    const int place=put||get?toyStorage(s,item):a.plan.place;
+    const bool single=pair.event==Rivalry&&a.partner>=0&&(pair.favored==Pouf||pair.favored==Cushion);
     if(place<0)return;
     if(get&&q.toy==item){
         if(a.partner>=0)cancelPair(s);
@@ -669,7 +687,7 @@ void WorldLife::route(State& s,life::Life& life,int i){
         const float offset=toyHome(s,item).x-f.gx();
         // The upper row is reached from a continuous lip on the cabinet.
         // Leave the picked slot exposed to the side of the head.
-        off=place==Shelf?(i?(offset>0?9.f:offset<0?-9.f:-14.f):-71.f):
+        off=place==Rug?offset:place==Shelf?(i?(offset>0?9.f:offset<0?-9.f:-14.f):-71.f):
             (i?offset*.52f:(place==Chest?-69.f:70.f));
     }
     float target=xBound(f.gx()+off);
@@ -682,6 +700,7 @@ void WorldLife::route(State& s,life::Life& life,int i){
     }
     const bool sideBySide=!put&&!get&&a.plan.slot;
     if(sideBySide)target=xBound(f.gx()+a.plan.slot*(a.plan.act==CozyPair?36.f:place==Sofa?29.f:32.f));
+    if(single)target=s.furniture[pair.favored].gx();
     if(a.plan.sky!=Clear&&!put&&!get){
         const float half=sideBySide?(a.plan.sky==Moonlight?30.f:35.f):19.f;
         // Stand just to the right of the foreground tea tray. The front
@@ -701,7 +720,7 @@ void WorldLife::route(State& s,life::Life& life,int i){
     if(a.plan.berth&&a.plan.floor==f.tier&&std::abs(a.visited-f.gx())<.01f)target=float(a.plan.berth);
     else if(solo&&blocked){
         target=xBound(occupied+(occupied<f.gx()?74.f:-74.f));
-    }else if(!sideBySide&&blocked){
+    }else if(!sideBySide&&blocked&&!single){
         if((place==Sofa||place==Bed)&&q.furniture!=place&&!booked){
             // A passing or idle companion can be on the rug in front of the
             // cushion. Keep the reserved pillow within the furniture footprint.
@@ -715,7 +734,8 @@ void WorldLife::route(State& s,life::Life& life,int i){
             if(std::abs(target-occupied)<54)target=target==left?right:left;
         }
         else if(!put&&!get&&!a.plan.direct){
-            a.plan={Sofa,-1,YieldSeat,(q.x>=s.furniture[Sofa].gx()?-1:1)};
+            if(b.step==Sleep){a.plan={};a.pause=1.4f;return;}
+            a.plan={Rug,-1,YieldSeat,(q.x>=s.furniture[Rug].gx()?-1:1)};
             if(b.step!=Sleep){
                 bool polite=life.bond[life::Trust]+.28f*random()>.76f;
                 story(s,life,Rivalry,3,who(i)+(polite?L"也看中了这里，想了想又把位置留给了朋友。":
@@ -726,7 +746,7 @@ void WorldLife::route(State& s,life::Life& life,int i){
     }
     if(put||get)target=std::clamp(f.gx()+off,46.f,386.f);
     if(place==Plant)target=std::max(target,200.f);
-    if(place==Desk&&!put&&!get)target=f.gx()+(i?-8.f:66.f);
+    if(place==Desk&&!put&&!get&&a.plan.act!=Search)target=f.gx()+(i?-8.f:66.f);
     if(place!=Bed&&place!=Sofa&&place!=Cushion&&place!=Pouf){
         auto clear=space::Floor(s,i).nearest({target,supportZ[place]});
         target=clear.x;
@@ -827,7 +847,7 @@ bool WorldLife::agree(const State& s,life::Life& life,int lead,HomeMove response
 void WorldLife::coordinate(State& s,life::Life& life,float dt){
     if(pair.lead>=0){
         pair.elapsed+=dt;
-        if(!atHome(s,0)||!atHome(s,1)||pair.elapsed>36){
+        if(!atHome(s,0)||!atHome(s,1)||pair.elapsed>(pair.response?44:36)){
             cancelPair(s);sharedAt=s.time+30;return;
         }
         if(pair.ready==3&&r[0].step==Wait&&r[1].step==Wait){
@@ -888,8 +908,9 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
     Tale focus=Reunion;
     HomeMove giver=Lounge,friendMove=Lounge;
     auto favorite=[](const auto& v){return int(std::max_element(v.begin(),v.end())-v.begin());};
-    bool rival=favorite(s.pet[0].likes)==favorite(s.pet[1].likes)&&
-        s.pet[0].likes[favorite(s.pet[0].likes)]>.15f;
+    int best=favorite(s.pet[0].likes);
+    bool rival=(best==Sofa||best==Cushion||best==Pouf||best==Rug||best==Bed)&&
+        best==favorite(s.pet[1].likes)&&std::min(s.pet[0].likes[best],s.pet[1].likes[best])>.15f;
     if(repair){
         focus=Peace;giver=Comfort;friendMove=CurlUp;
     }else if(s.weather==Rain&&r[0].noticed!=Rain&&r[1].noticed!=Rain){
@@ -908,16 +929,23 @@ void WorldLife::coordinate(State& s,life::Life& life,float dt){
     else if(random()<.30f){
         focus=Handshake;place=Rug;giver=i?FollowHand:HandWave;friendMove=i?HandWave:FollowHand;
     }
-    else if(rival&&random()>.43f){focus=Rivalry;giver=YieldSeat;}
+    else if(rival&&random()>.43f){
+        focus=Rivalry;place=best;giver=YieldSeat;
+        if(best==Cushion||best==Pouf)friendMove=CurlUp;
+    }
     else if(random()<.40f){focus=Souvenir;giver=PassTo;friendMove=Receive;
         item=favorite(s.pet[i].favorites);
         if(s.pet[i].favorites[item]==0)item=int(random()*ToyCount);
     }else if(random()<.52f){focus=Tidy;place=Rug;giver=Sweep;friendMove=Sort;}
     if(!agree(s,life,i,friendMove))return;
     pair={i,item,focus};
+    if(focus==Rivalry)pair.favored=place;
     for(int k:{0,1}){
         r[k].partner=1-k;r[k].pause=0;
-        r[k].plan={place,k==i?item:-1,k==i?giver:friendMove,k?1:-1};
+        if(focus==Rivalry&&(place==Cushion||place==Pouf)){
+            // One resident occupies the pad, the other rests directly in front of it.
+            r[k].plan={k?Rug:place,-1,k?CurlUp:YieldSeat};
+        }else r[k].plan={place,k==i?item:-1,k==i?giver:friendMove,k?1:-1};
     }
 }
 void WorldLife::complete(State& s,life::Life& life,int i){
@@ -932,11 +960,23 @@ void WorldLife::complete(State& s,life::Life& life,int i){
         p.x=a.targetX;p.y=a.targetY;return;
     }
     if(step==Wait)return;
+    if(step==Polish&&a.plan.card){
+        s.keepsakes.ceremony[i]=0;
+        a.plan={};a.working=false;a.pause=1.8f;return;
+    }
     if(step==Beckon){
         a.plan={};a.working=false;a.pause=.6f;return;
     }
-    if(step==PutAway){a.plan.berth=0;p.toy=-1;p.toyScale=0;if(a.plan.place<0)a.pause=1.4f;return;}
+    if(step==PutAway){
+        int spot=s.keepsakes.where(p.toy);
+        if(spot>=0){
+            bool saw=atHome(s,1-i)&&b.step!=Sleep&&std::abs(s.pet[1-i].x-p.x)<181;
+            s.keepsakes.spot[spot].seen=(1<<i)|(saw?2>>i:0);
+        }
+        a.plan.berth=0;p.toy=-1;p.toyScale=0;if(a.plan.place<0)a.pause=1.4f;return;}
     if(step==PickUp){
+        int spot=s.keepsakes.where(p.toy);
+        if(spot>=0)s.keepsakes.spot[spot]={};
         a.plan.berth=0;
         if(p.toy>=0&&p.favorites[p.toy]==0){
             story(s,life,Find,1<<i,who(i)+L"从"+furnName(toyStorage(p.toy))+L"取出了"+toyName(p.toy)+L"，打算试试看。");
@@ -955,7 +995,7 @@ void WorldLife::complete(State& s,life::Life& life,int i){
         for(auto& x:p.likes)x*=.988f;
         learn(p.likes[place],a.plan.direct?.21f:.095f);
     }
-    if(item>=0){
+    if(item>=0&&step!=Search){
         for(auto& x:p.favorites)x*=.994f;
         learn(p.favorites[item],a.plan.direct?.24f:.14f);
     }
@@ -975,19 +1015,35 @@ void WorldLife::complete(State& s,life::Life& life,int i){
         std::wstring detail;
         switch(pair.event){
         case Souvenir:{
+            if(pair.response==2){
+                detail=who(lead)+L"有点困了，抱紧"+toyName(pair.item)+L"才舍得松开。";break;
+            }
             auto& giver=s.pet[lead];auto& receiver=s.pet[1-lead];
             receiver.toy=giver.toy;receiver.toyX=giver.toyX;receiver.toyY=giver.toyY;
             receiver.propY=giver.propY;receiver.propZ=giver.propZ;
             receiver.toyScale=giver.toyScale;giver.toy=-1;giver.toyScale=0;
+            const bool sleepy=life.m[1-lead].needs[life::Energy]<.34f||quiet(s);
             learn(receiver.favorites[pair.item],.14f);
-            detail=who(lead)+L"递来了"+toyName(pair.item)+L"，"+who(1-lead)+L"接过来，准备放回原处。";break;
+            if(!pair.response){
+                pair.done=0;pair.response=sleepy?2:1;
+                pair.lead=1-lead;
+                for(int k:{0,1}){
+                    auto& actor=r[k];actor.working=true;
+                    actor.plan.item=k==pair.lead?pair.item:-1;
+                    begin(s,k,k==pair.lead?Receive:PassTo,sleepy?2.18f:3.85f,s.pet[k].x,s.pet[k].y);
+                }
+                return;
+            }
+            detail=who(lead)+L"把"+toyName(pair.item)+L"轻轻推回给了朋友。";break;
         }
         case Stargaze:detail=L"它们一起抬头，直到那道细光消失在窗外。";break;
         case Cover:detail=who(lead)+L"撑起小伞，朋友把身子朝伞下挪了挪。";break;
         case Peace:detail=who(lead)+L"轻轻碰了碰朋友，刚才的别扭慢慢化开了。";break;
         case Handshake:detail=L"绿球绕了一小圈，刚好碰到 zy 伸出的触手。";break;
         case Accompaniment:detail=who(lead)+L"打鼓，另一位在毯子上跟拍。";break;
-        case Rivalry:detail=who(lead)+L"先让了半个位子，结果两只都坐下了。";break;
+        case Rivalry:detail=pair.favored==Cushion||pair.favored==Pouf?
+            std::wstring(furnName(pair.favored))+L"只能坐一只。zy 在垫子旁趴下，绿球也跟了过去。":
+            who(lead)+L"往旁边挪了一点，两只都坐进了"+furnName(pair.favored)+L"。";break;
         case Tidy:detail=who(lead)+L"把绒毛拢到一起，搭档顺着毯边理平。";break;
         default:detail=step==CozyPair?L"两只一起在绒毯上配合着玩了一阵。":L"两只在家里碰了头，挨着彼此坐了一会儿。";break;
         }
@@ -999,8 +1055,14 @@ void WorldLife::complete(State& s,life::Life& life,int i){
         cancelPair(s);sharedAt=s.time+34+random()*46;return;
     }
     if(step==Search){
-        story(s,life,Lost,1<<i,who(i)+L"趴下看了看箱子底下，准备再查一查箱子里。");
-        a.plan={Rug,Spindle,SpinTop};return;
+        int location=s.keepsakes.where(item);
+        bool helped=location>=0&&atHome(s,1-i)&&b.step!=Sleep&&
+            (s.keepsakes.spot[location].seen&(2>>i))&&b.hintUntil>s.time;
+        bool found=location>=0&&(helped||random()<.68f);
+        a.searchAfter=s.time+(found?16:35);
+        story(s,life,Lost,helped?3:1<<i,who(i)+(found?L"顺着毯边找到了":L"找了一圈，暂时没看到")+toyName(item)+L"。",found);
+        if(found){a.plan={playsAt[item],item,toyAct(item)};return;}
+        a.plan={};a.pause=1.85f;return;
     }
     if(s.weather!=Clear&&a.noticed!=s.weather&&
        (step==RainWatch+s.weather-1||item==weatherToy[s.weather-1])){
@@ -1013,7 +1075,85 @@ void WorldLife::complete(State& s,life::Life& life,int i){
     else if(b.step==Sleep)story(s,life,Hush,3,who(i)+L"把动静放轻，没吵醒熟睡的朋友。");
     else if(place>=0&&p.likes[place]>.48f)story(s,life,Familiar,1<<i,who(i)+L"又挑中了"+furnName(place)+L"。");
     if(step==Sleep)m.napLock=30;
+    if(step==TendPlant&&s.lastDay>0){
+        auto& plant=s.keepsakes;
+        if(!plant.watered)plant.watered=int(s.lastDay);
+        plant.carers|=1<<i;
+    }
+    // A loose toy needs a real pickup target on the rug. Reserve it
+    // through the normal PutAway path, with just one owner throughout.
+    if(!a.plan.direct&&p.toy>=0&&p.toy<3&&step==toyAct(p.toy)&&a.searchAfter<=s.time&&
+       !quiet(s)&&random()<.48f){
+        int k=p.x<s.furniture[Rug].gx()?0:1;
+        if(s.keepsakes.spot[k].toy>=0)k=1-k;
+        if(s.keepsakes.spot[k].toy<0)s.keepsakes.spot[k]={p.toy,1<<i};
+    }
     a.plan={};a.pause=(p.toy>=0?.27f:1.2f+random()*3.5f);
+}
+
+void WorldLife::keepsakes(State& s,float dt){
+    auto& k=s.keepsakes;
+    const auto days=s.lastDay-s.firstDay;
+    const bool special=s.firstDay&&days>0&&(days==1||days==7||days==30||days%100==0||days%365==0);
+    auto available=[&](int i){
+        auto& a=s.pet[i];
+        return a.site==Inside&&a.toy<0&&a.play<0&&(a.action==Idle||a.action==Lounge||a.action==Wait)
+            &&!s.focus&&!s.busy&&!a.intent;
+    };
+    const bool visible=s.watchingRoom();
+    const bool opening=visible&&k.watered>0&&s.lastDay>k.watered&&k.carers==3&&k.flourish<2.8f&&
+        available(0)&&available(1)&&!r[0].plan.card&&!r[1].plan.card;
+    for(auto& a:r)a.bloomWeight+=((opening?1.f:0.f)-a.bloomWeight)*(1-std::exp(-dt*10));
+    if(opening){
+        // Finish one shared opening. Neither subsequent clicks nor
+        // restarting the application can turn a bloom back into a bud.
+        if(k.flourish<1.84f&&k.flourish+dt>=1.84f)
+            s.emit(Decorate,3,L"新花开了",L"它们拨开叶片，一起看了看。");
+        k.flourish+=dt;
+        for(int i:{0,1}){
+            auto& p=s.pet[i];
+            if(r[i].step==Idle)r[i].pause=std::max(r[i].pause,.19f);
+            float f=r[i].bloomWeight*pulse(k.flourish,i?.42f:0,i?1.72f:1.25f,2.8f);
+            float dir=p.x>s.furniture[Plant].gx()?-1.f:1.f;
+            p.pose.yaw+=dir*.39f*f;p.pose.gazeX+=(dir-p.pose.gazeX)*f;p.pose.eyeWide+=.19f*f;
+            if(i)p.pose.tapLeft+=.58f*f;
+            else p.pose.orbPulse+=.21f*f;
+        }
+    }
+    if(special&&k.party!=3)s.souvenirDue=true;
+    if(!visible||opening)return;
+    for(int i:{0,1})if(r[i].plan.card){
+        auto& a=r[i];auto& p=s.pet[i];
+        auto& other=r[1-i];
+        if(available(1-i)&&other.step==Idle&&other.next.place<0&&other.plan.place<0){
+            // Watch from the current seat, without reserving a second path.
+            other.pause=std::max(other.pause,.17f);
+            auto& q=s.pet[1-i];auto& b=q.pose;
+            const float look=a.step==Polish?std::sin(pi*p.phase):0;
+            const float aim=mix(p.x,221,look)-q.x;
+            b.gazeX=mix(b.gazeX,std::clamp(aim/57,-1.f,1.f),.42f);
+            b.gazeY=mix(b.gazeY,.74f,look*.36f);
+        }
+        if(a.step!=Polish||!a.working||(k.party&(1<<i)))return;
+        k.ceremony[i]=ramp(p.phase,.43f,.56f);
+        // A hidden contact, including a click interrupted before contact,
+        // cannot award a leaf on the way down.
+        if(p.phase>=.56f&&p.phase<=.65f){
+            k.party|=1<<i;
+            if(k.party==3)s.souvenirDue=false;
+            s.emit(Decorate,1<<i,L"相框上的花",k.party==3?L"两片叶子凑齐了。":L"今天先别上一片叶子。");
+        }else if(p.phase>.65f)k.ceremony[i]=0;
+        return;
+    }
+    if(!s.souvenirDue||s.invitation||pair.lead>=0)return;
+    for(int i:{0,1})if(available(i)&&!(k.party&(1<<i))){
+        auto& a=r[i];
+        if(a.step!=Idle||a.next.place>=0||a.plan.place>=0||a.partner>=0)continue;
+        const auto& peer=s.pet[1-i];
+        if(atHome(s,1-i)&&peer.worldY>357&&std::hypot(peer.x-(i?205.f:261.f),peer.depth+125)<53)
+            continue;
+        a.plan={Plant,-1,Polish,0,true};a.plan.card=true;a.pause=.06f;return;
+    }
 }
 
 void WorldLife::tick(State& s,life::Life& life,float dt){
@@ -1097,7 +1237,7 @@ void WorldLife::tick(State& s,life::Life& life,float dt){
         a.residence+=dt;
         indoorNeeds(s,life,i,a.step,dt);
         bool idle=a.step==Idle;
-        if(a.next.place>=0&&a.partner<0&&a.step!=CozySolo&&(idle||a.working)){
+        if(a.next.place>=0&&a.partner<0&&a.step!=CozySolo&&!(a.plan.card&&a.step==Polish)&&(idle||a.working)){
             // Finish a physical step before redirecting; wake gently from a contact.
             if(!idle&&p.weight>.05f){
                 a.age=std::max(a.age,a.length-.38f);a.working=false;
@@ -1124,6 +1264,7 @@ void WorldLife::tick(State& s,life::Life& life,float dt){
             if(a.age>=a.length)complete(s,life,i);
         }else paint(s,i,dt,life.m[i]);
     }
+    keepsakes(s,dt);
 }
 
 void WorldLife::hand(const State& s,OrbPoint& hand)const{
@@ -1135,7 +1276,28 @@ void WorldLife::hand(const State& s,OrbPoint& hand)const{
         return;
     }
     const auto& resident=r[0];
+    if(p.action==Polish&&resident.plan.card){
+        const float u=p.phase;
+        const float reach=ramp(u,.09f,.45f)*(1-ramp(u,.60f,.93f));
+        const auto& b=p.pose;
+        // Offset the tip by the radius of the green orb, on the front
+        // face of the card (cord pin at 212, 296, -180).
+        hand.x=mix(hand.x,(218-p.x)/27-.52f*b.sway-b.bend,reach);
+        hand.y=mix(hand.y,(p.worldY-27-300)/27-2*b.lift-1.25f*b.stretch,reach);
+        hand.z=mix(hand.z,(-170-p.depth)/27,reach);
+        return;
+    }
     if(p.action==Travel&&p.toy<0)resident.walks.hand(hand,p.weight);
+    if(p.action==Idle||p.action==Wait||p.action==Lounge){
+        auto& k=s.keepsakes;
+        float point=resident.bloomWeight*pulse(k.flourish,.01f,.91f,2.55f);
+        if(point>.001f){
+            float x=std::clamp((s.furniture[Plant].gx()-p.x)/27.f,-1.38f,1.38f);
+            hand.x=mix(hand.x,x,point);
+            hand.y=mix(hand.y,1.09f,point);
+            hand.z=mix(hand.z,-.81f,point);
+        }
+    }
     if(resident.weatherReach>.001f){
         const auto& dest=resident.weatherHand;
         const auto f=resident.weatherReach;
@@ -1213,7 +1375,11 @@ void WorldLife::hand(const State& s,OrbPoint& hand)const{
         case Comfort:case YieldSeat:{
             float touch=pulse(u,.16f,.31f,.44f)+pulse(u,.5f,.64f,.8f);
             float side=s.pet[1].x>p.x?1.f:-1.f;
-            aim(p.x+side*(24+10*touch),p.worldY-27-5*touch,p.depth+18);
+            if(p.action==YieldSeat&&pair.event==Rivalry&&
+               (pair.favored==Pouf||pair.favored==Cushion)){
+                float contact=pulse(u,.12f,.43f,.85f);
+                aim(p.x+side*(16-6*contact),p.worldY-20-6*touch,p.depth+29+9*contact);
+            }else aim(p.x+side*(24+10*touch),p.worldY-27-5*touch,p.depth+18);
             break;
         }
         default:return;
@@ -1282,7 +1448,7 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
     const bool shelf=reach::reaching(p)&&p.furniture==Shelf&&p.toy>=0;
     const bool returning=p.toy>=0&&p.toy!=a.plan.item;
     const bool fetching=!returning&&a.plan.item>=0&&p.toy<0&&a.plan.act!=Search;
-    const int destination=returning?toyStorage(p.toy):fetching?toyStorage(a.plan.item):a.plan.place;
+    const int destination=returning?toyStorage(s,p.toy):fetching?toyStorage(s,a.plan.item):a.plan.place;
     physicalStep(p,step,destination,a.targetY,a.fromY,u,a.length,dt,s.furniture[Rug].gx());
     if(walking&&a.targetY>200){
         float stepUp=space::onPad(s,p.x,p.depth);
@@ -1583,6 +1749,13 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
         else b.orbPulse+=.13f*w;
         break;
     case PassTo:{
+        if(pair.response){
+            float nod=pulse(u,.29f,.48f,.66f),accept=pulse(u,.63f,.82f,.97f);
+            gaze(d*.85f,-.3f);lean(d*.46f*nod);
+            if(pair.response==2){press(.25f*nod);eyes(.75f*accept);}
+            else {reach(d,.72f*accept);eyes(.62f*beat2);b.eyeWide+=.24f*nod;}
+            break;
+        }
         const float v=ramp(u,.20f,.81f);
         tx=mix(hx,q.x,v);
         ty=mix(hy,q.y-(i?17.f:14.f),v)-18*std::sin(pi*v);
@@ -1592,6 +1765,17 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
         break;
     }
     case Receive:
+        if(pair.response&&p.toy>=0){
+            bool hug=pair.response==2,listen=p.toy==Shell;
+            float hold=pulse(u,.01f,.33f,.68f),offer=hug?0:ramp(u,.57f,.94f);
+            tx=mix(hx+d*(listen?21:8)*hold,q.x,offer);
+            ty=mix(hy-(listen?12:3)*hold,q.y-(i?17.f:14.f),offer)-12*std::sin(pi*offer);
+            angle=d*(listen?31:13)*hold;
+            gaze(d*(.36f+.47f*offer),-.37f*hold);lean(d*(.52f*offer-.34f*hold));
+            press((hug?.95f:.44f)*hold);eyes((hug?.94f:.8f)*hold,hug?1:-1);
+            if(i){b.tuck+=.11f*hold;b.dab+=.39f*hold;b.tapLeft+=.41f*hold;b.tapRight+=.41f*hold;}
+            break;
+        }
         gaze(d*.9f,.72f-u);reach(d,pulse(u,.36f,.68f,.91f));
         press(.86f*beat4);eyes(.67f*beat4);break;
     case HandWave:case FollowHand:{
@@ -1677,6 +1861,29 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
         b.stretch+=.047f*beat2-.031f*beat3;
         eyes(.51f*beat4);break;
     case Polish:
+        if(a.plan.card){
+            const float pressLeaf=ramp(u,.38f,.47f)*(1-ramp(u,.60f,.71f));
+            gaze(.47f*d,.83f-.28f*pressLeaf);
+            b.yaw+=d*1.97f*w;
+            if(i){
+                // Grip the front of the cabinet first. Only lean toward
+                // the cord after the skirt clears the wooden lip.
+                const float grip=ramp(u,.03f,.19f)*(1-ramp(u,.82f,.99f));
+                const float climb=ramp(u,.15f,.42f)*(1-ramp(u,.63f,.88f));
+                const float stroke=std::sin(6*pi*climb);
+                p.worldY=floorPlane-111*climb;
+                p.depth=-125-12*grip-17*pressLeaf;
+                b.lag+=.21f*stroke;b.stretch+=.07f*grip;
+                b.tapLeft+=.49f*grip*(1-stroke);
+                b.tapRight+=.47f*grip*(1+stroke)+.29f*pressLeaf;
+                b.yaw+=.27f*pressLeaf;
+                b.bend+=.11f*pressLeaf;
+            }else{
+                b.orbPulse+=.19f*pressLeaf;
+                b.stretch+=.07f*pressLeaf;
+            }
+            break;
+        }
         gaze(.87f*d,.47f+.4f*std::sin(6*pi*u));
         reach(d,(.62f+.26f*std::cos(6*pi*u))*w);
         b.stretch+=.084f*w*std::sin(6*pi*u-.4f);
@@ -1808,6 +2015,14 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
     case Comfort:
         lean(.77f*d*w);reach(d,.53f*beat2+.60f*beat3);eyes(.73f*w,1);break;
     case Search:
+        if(a.plan.item>=0&&s.keepsakes.where(a.plan.item)>=0){
+            auto& helper=r[1-i];auto& seen=s.keepsakes.spot[s.keepsakes.where(a.plan.item)];
+            if((seen.seen&(2>>i))&&q.site==Inside&&u>.38f&&u<.92f&&
+                (helper.step==Idle||helper.step==Lounge||helper.step==Wait)&&q.toy<0){
+                helper.hintUntil=s.time+1.35;helper.hintX=toyHome(s,a.plan.item).x;
+            }
+            if(helper.hintUntil>s.time)gaze((helper.hintX>p.x?1.f:-1.f)*ramp(u,.4f,.69f),.68f);
+        }
         press(.88f*w);gaze(.69f*d+.26f*wave,-.54f);lean(.57f*w*wave);
         if(i){reach(d,.75f*beat2+.85f*beat4);}
         b.eyeWide+=.20f*beat4;b.stretch+=.10f*beat4;break;
@@ -1815,6 +2030,12 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
         b.stretch+=.127f*w;lean(d*wave*.81f*w);eyes(.74f*w,1);
         b.tapLeft=.81f*w;b.tapRight=.91f*w;b.orbAngle+=.68f*w;break;
     default:break;
+    }
+    if(a.hintUntil>s.time&&p.toy<0&&(step==Idle||step==Wait||step==Lounge)){
+        float v=ramp(float(a.hintUntil-s.time),0,.61f),dir=a.hintX>p.x?1.f:-1.f;
+        b.gazeX+=v*(.86f*dir-b.gazeX);b.gazeY-=.43f*v;b.yaw+=dir*.37f*v;
+        if(!i)b.orbAngle+=dir*.76f*v;
+        reach(dir,.74f*v);
     }
     // Residual effort follows the actual task, never the camera or frame rate.
     // Grip, floor, ladder and carried-item transforms are left to their solvers.
@@ -1952,7 +2173,13 @@ void WorldLife::paint(State& s,int i,float dt,const life::Mind& mind){
         p.toyAngle=angle;p.toyScale=scale;
     }
     if(reach::reaching(p)&&p.toy>=0)reach::transfer(s,p,i);
-    else physicalToy(p,q,step,u);
+    else {
+        physicalToy(p,q,step,u);
+        if(step==Receive&&pair.response&&p.toy>=0){
+            float present=pair.response==1?ramp(u,.57f,.94f):0;
+            p.propZ=mix(p.depth+31,q.depth+31,present);
+        }
+    }
     if(i&&walking&&p.toy>=0){
         // Turn the held object with the gripping folds, not the camera.
         p.toyX=p.x+32*std::sin(b.yaw);

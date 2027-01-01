@@ -116,7 +116,52 @@ bool directory(const Path& where){
     std::error_code ec;
     return !where.empty()&&(fs::create_directories(where,ec)||fs::is_directory(where,ec));
 }
-void saveCore(Writer& w,const State& s) {
+// v7 kept six unused words before the story counters. The tagged payload
+// fits there so older readers still load the complete history. Untagged
+// legacy padding has no meaning, including non-zero bytes from v1-v6.
+using Notes=std::array<u32,reservedWords>;
+void writeNotes(Writer& w,const State& s,const life::Life& l){
+    const auto& k=s.keepsakes;
+    Notes words{};
+    words[0]=(s.souvenirDue?1u<<29:0u)|(k.flourish>=1.84f?1u<<28:0u)|(k.watered&0xffffffu)|((k.carers&3u)<<24)|((k.party&3u)<<26);
+    for(int j:{0,1})if(k.spot[j].toy>=0){
+        const auto& a=k.spot[j];
+        words[1]|=u32(a.toy+1+(a.seen<<4))<<(6*j);
+    }
+    for(int i=0;i<40;++i){
+        unsigned bit=i*3;
+        u32 value=l.m[i/20].toyLikes[i%20]&7;
+        words[2+bit/32]|=value<<(bit%32);
+        if(bit%32>29)words[3+bit/32]|=value>>(32-bit%32);
+    }
+    if(std::any_of(words.begin(),words.end(),[](u32 v){return v!=0;}))words[1]|=0x486d7000u;
+    w.list(words);
+}
+void readNotes(Reader& r,State& s,life::Life& l,u32 version){
+    Notes words{};
+    for(auto& word:words)word=r.get<u32>();
+    s.keepsakes={};s.souvenirDue=false;
+    for(auto& mind:l.m)mind.toyLikes.fill(0);
+    if(version<7||(words[1]&0xfffff000u)!=0x486d7000u)return;
+    auto& k=s.keepsakes;
+    k.watered=words[0]&0xffffff;k.carers=(words[0]>>24)&3;k.party=(words[0]>>26)&3;
+    if(words[0]&(1u<<28))k.flourish=2.8f;
+    s.souvenirDue=k.party!=3&&(words[0]&(1u<<29));
+    if(k.watered>10000000||(!k.watered&&k.carers))r.ok=false;
+    for(int j:{0,1}){
+        int v=(words[1]>>(6*j))&63;
+        int toy=(v&15)-1;
+        if(toy>=ToyCount||k.where(toy)>=0){r.ok=false;return;}
+        k.spot[j]={toy,v>>4};
+    }
+    for(int i=0;i<40;++i){
+        unsigned bit=i*3;
+        u32 value=words[2+bit/32]>>(bit%32);
+        if(bit%32>29)value|=words[3+bit/32]<<(32-bit%32);
+        l.m[i/20].toyLikes[i%20]=value&7;
+    }
+}
+void saveCore(Writer& w,const State& s,const life::Life& l) {
     w.put<i64>(std::time(nullptr));
     const auto& p=s.prefs;
     for(int n:{p.width,p.doorY,p.theme,p.layout,p.frequency,p.environment,p.quality,p.hotkey})w.put(n);
@@ -129,11 +174,11 @@ void saveCore(Writer& w,const State& s) {
         w.list(who.likes);w.list(who.favorites);w.list(who.habits);w.put(who.visits);
     }
     w.put(s.responses);
-    for(int i=0;i<reservedWords;++i)w.put<u32>(0);
+    writeNotes(w,s,l);
     w.list(s.stories);
     w.put(s.firstDay);w.put(s.lastDay);
 }
-double loadCore(Reader& r,State& s,u32 version){
+double loadCore(Reader& r,State& s,life::Life& l,u32 version){
     const i64 saved=r.between<i64>(0,32503680000LL);
     auto& p=s.prefs;
     // Fields missing from a predecessor must use fresh defaults, including
@@ -180,7 +225,7 @@ double loadCore(Reader& r,State& s,u32 version){
         s.pet[0].x-=36;s.pet[1].x+=36;
     }
     s.responses=r.number(-5,5);
-    for(int i=0;i<reservedWords;++i)(void)r.get<u32>();
+    readNotes(r,s,l,version);
     for(auto& x:s.stories)x=r.get<unsigned>();
     s.firstDay=r.between<i64>(0,10000000);s.lastDay=r.between<i64>(0,10000000);
     return std::clamp<double>(std::time(nullptr)-saved,0,8*3600);
@@ -238,7 +283,7 @@ bool decode(const Bytes& payload,u32 version,State& s,life::Life& l){
     Reader r{payload};
     State candidate=s;
     life::Life recovered=l;
-    double seconds=loadCore(r,candidate,version);
+    double seconds=loadCore(r,candidate,recovered,version);
     if(version>=2)loadLives(r,recovered,seconds);
     // Extension after the v6 memory block keeps every previous behaviour ID stable.
     for(int i=life::added;i<life::count;++i){
@@ -289,7 +334,7 @@ bool WorldSave::load(State& s,life::Life& l,const Path& path,bool /*verify*/){
 bool WorldSave::save(const State& s,const life::Life& l){
     if(!ready)return false;
     Writer payload;
-    saveCore(payload,s);saveLives(payload,l);
+    saveCore(payload,s,l);saveLives(payload,l);
     for(int i=life::added;i<life::count;++i){
         payload.flag(l.used[i]);
         for(auto& a:l.m)payload.put(std::clamp(l.now-a.last[i],0.,600.));

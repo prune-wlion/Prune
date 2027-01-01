@@ -5,6 +5,7 @@
 #include "room.h"
 #include "expression_score.h"
 #include "home_attention.h"
+#include "door_gestures.h"
 #include "renderer.h"
 #include "vine_fall.h"
 #include "nest_handle.h"
@@ -20,6 +21,7 @@ struct Engine{
     WorldLife life;
     faces::Actor feelings[2];
     HomeAttention notice;
+    CeilingLook ceiling[2];
     Renderer* main=nullptr;
     Renderer stage,porchStage,plantStage;
     vine::Scatter petals;
@@ -48,6 +50,7 @@ struct Engine{
         float lookX=0,lookY=0,pressure=0,hand=0,arrive=0,attention=0;
     } response[2];
     struct Greeting {
+        PeekLook look;
         int waiting=0,id=-1;
         int last[3]={-1,-1,-1};
         unsigned bag[3]={},seed=0;
@@ -84,6 +87,11 @@ struct Engine{
     NestActor body(int i,Pose& pose);
     void drawHome(Gdiplus::Graphics&);
     void invite(bool accepted);
+    // Temporary shelter never becomes a permanent relocation in the save.
+    bool sheltered=false;
+    unsigned backOutside=0;
+    double leaveAt=0;
+    void shelter(bool on);
     void reset();
     void pointerRelease();
     int fps()const;

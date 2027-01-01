@@ -118,6 +118,7 @@ struct Dial {
     int hot=0,pressed=0;
     unsigned round=1;
     bool stopwatch=false;
+    float seam=0;
     ui::Caption captions;
 };
 std::vector<uint32_t> drawFocus(int w,int h,const Dial& value,float time,float unfold);

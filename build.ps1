@@ -45,12 +45,12 @@ try {
         }
         Invoke-PruneBuild 'g++.exe' ($flags + @('tests/friends_test.cpp','build/motion.o','build/placement.o','-o','build/friends_test.exe'))
         Invoke-PruneBuild '.\build\friends_test.exe' @()
-        foreach ($unit in 'dust','secret_pair','secret','ripple','beat','solo_moves','pair_moves','moods','pointer_path','nightcap','cushion','stopwatch','startup','signals','life_props','continuity','territory','toy_play','desktop_flair','sketch','pet_independence','gait_styles','sleep_styles','expressions') {
+        foreach ($unit in 'dust','secret_pair','secret','ripple','beat','solo_moves','pair_moves','moods','pointer_path','nightcap','cushion','stopwatch','startup','signals','life_props','continuity','territory','toy_play','desktop_flair','sketch','pet_independence','gait_styles','sleep_styles','expressions','life_audit','experience_input','neighbor_tap') {
             $target = "build/${unit}_test.exe"
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/${unit}_test.cpp") + $core + @('-o',$target) + $libs)
             Invoke-PruneBuild ".\$target" @()
         }
-        foreach ($unit in 'terrain_graph_test','terrain_win_test','terrain_view_test','terrain_menu_test','rail_moves_test','playground_test','exploration_test','living_desktop_test','living_panels_test','interior_sensor_test','mark_rail_test','shell_geometry_test','interior_terrain_test','interior_desktop_test','interior_auto_test','contrast_edges_test','grid_cards_test','interior_motion_test','card_play_test','interior_popup_test','platform_play_test') {
+        foreach ($unit in 'terrain_graph_test','game_presence_test','terrain_win_test','terrain_view_test','terrain_menu_test','rail_moves_test','playground_test','exploration_test','living_desktop_test','living_panels_test','interior_sensor_test','mark_rail_test','shell_geometry_test','interior_terrain_test','interior_desktop_test','interior_auto_test','contrast_edges_test','grid_cards_test','interior_motion_test','card_play_test','interior_popup_test','platform_play_test','terrain_rework_test') {
             $target = "build/$unit.exe"
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/$unit.cpp",'src/config.cpp') + $core + @('-o',$target) + $libs)
             Invoke-PruneBuild ".\$target" @()
@@ -60,6 +60,8 @@ try {
         foreach ($unit in 'grid_probe','grid_scroll') {
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/$unit.cpp") + $core + @('-o',"build/$unit.exe") + $libs)
         }
+        # Companion for tests/reset_memory_live.py, which starts an isolated app.
+        Invoke-PruneBuild 'g++.exe' ($flags + @('-UNDEBUG','-municode','tests/reset_memory_probe.cpp','src/config.cpp') + $core + @('-o','build/reset_memory_probe.exe') + $libs)
         foreach ($unit in 'life_scenarios','life_day') {
             $target = "build/$unit.exe"
             Invoke-PruneBuild 'g++.exe' ($flags + @("tests/$unit.cpp") + $core + @('-o',$target) + $libs)
@@ -68,7 +70,7 @@ try {
         # Use console entry points with assertions on. Drawer and transit cloak
         # their own test HWNDs. No test needs the running desktop application.
         $worldTests = @('world_clock_test','drawer_test','world_transit_test','door_motion_test','world_memory_test',
-                        'world_life_test','world_agency_test','window_portal_test','weather_life_test','weather_detail_test','room_weather_test','room_space_test','home_7_test','room_test','nest_render_test','door_gestures_test','vine_contact_test','nest_plays_test','animation_audit')
+                        'world_life_test','home_experience_test','world_agency_test','window_portal_test','weather_life_test','weather_detail_test','room_weather_test','room_space_test','home_7_test','room_test','nest_render_test','door_gestures_test','vine_contact_test','nest_plays_test','animation_audit')
         $testRoot = Join-Path $PSScriptRoot 'build/world-test-output'
         New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
         foreach ($unit in $worldTests) {

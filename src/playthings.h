@@ -113,6 +113,22 @@ inline void place(Possession& p,Context w,const Exchange& link,float u){
         auto roll=[&](float angle){p.bank+=angle*d*sign;};
         switch(id){
         case 0: // A breath, a stronger second breath, then a freewheeling rotor.
+            if(link.goal==Help){
+                float tryTurn=bump(u,.28f,.35f,.48f);
+                float corrected=link.tryingAgain?-.30f:.15f;
+                float pin=float(w.p.pos.x())+w.side(0)*.55f*w.p.pos.height();
+                p.anchorX=pin;
+                p.anchorY=p.floor-h*(.27f+.038f*hit);
+                p.grip=hold;
+                p.bank=corrected*hold+.07f*tryTurn;
+                p.turn=.084f*tryTurn;
+                // A stuck rotor rocks only a few degrees on the first puff.
+                // A freed rotor accelerates then coasts to a whole revolution.
+                p.rotor=link.mended&&u>=.48f?.448f+.548f*step(u,.48f,.995f):
+                    .448f+.025f*(tryTurn+(link.mended?0:.72f*hit));
+                p.depth+=(52-p.depth)*hold;
+                break;
+            }
             lift(r+.033f,.223f+.017f*hit,hold);
             roll((.48f+.32f*d*sign)*hold+.14f*hit+.12f*recoil);p.turn=.22f*recoil;
             break;

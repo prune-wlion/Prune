@@ -14,7 +14,7 @@ class Room {
 public:
     struct Feedback {
         float x=0,y=0,z=0,drag=0,drop=0,age=1;
-        unsigned clicks=0;
+        unsigned clicks=0,station=0;
         float c=1,d=0,cy=1,sy=0;
         bool active()const{return age<.78f;}
         float impulse()const{

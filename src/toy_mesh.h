@@ -5,7 +5,7 @@ namespace prune::life::toy {
 // Return vertices as offsets in actual desktop pixels. Projection to the
 // local effect surface is deliberately separate so it can be tested offscreen.
 inline void build(sculpt::Mesh& mesh,const Possession& p,float phase){
-    sculptLifeProp(mesh,p.item,p.age,phase);
+    sculptLifeProp(mesh,p.item,p.age,p.item==0&&p.rotor>=0?p.rotor:phase);
     const auto r=angles(p);
     const auto x=sculpt::rotate({1,0,0},r),y=sculpt::rotate({0,1,0},r),z=sculpt::rotate({0,0,1},r);
     auto rotate=[&](V v){return x*v.x+y*v.y+z*v.z;};

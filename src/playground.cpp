@@ -209,11 +209,16 @@ void Ride::stop(){
     escaping=false;
     if(!freefall)vx=vy=0;
 }
+void Ride::resetCard(){
+    cardRun=cardLag=cardSpeed=confirm=0;cardDirection=0;afterScroll={};
+}
 void Ride::cancel(Placement& p){
     p.unbind();stop();
     bound=arrived=freefall=false;surface=-1;turn=tilt=age=look=rollDistance=carryX=carryY=0;
     grip={};brace=alert=balance=swaySpeed=watch=slide=0;escaping=false;
     inquiry={};studies.reset();perch=unwind=0;
+    letGo=fatigue=changeGrip=unload=probe=returnLook=0;
+    resetCard();
     reason="任务栏";
 }
 void Ride::release(const char* why){
@@ -223,12 +228,17 @@ void Ride::release(const char* why){
     grip={};alert=slide=0;escaping=false;
     perch=0;unwind=zy&&foot.host?turn:0;
     inquiry.pending=inquiry.crossed=false;
-    inquiry.peek=0;
+    letGo=inquiry.peek=inquiry.shy=inquiry.seenFor=inquiry.signalling=0;
+    resetCard();
+    probe=returnLook=0;
     reason=why;freefall=true;surface=-1;stop();retry=1.5;airTime=0;
     carryX=carryY=0;
 }
 void Ride::attach(int index,Point p,const Snapshot& scene,const Graph& graph){
     const auto& s=graph.surfaces[index];
+    if(zy&&gripping()&&horizontal(s.kind)&&fatigue>.35)unload=1.08;
+    letGo=0;
+    if(foot.owner!=s.hwnd||foot.kind!=s.kind)resetCard();
     surface=index;bound=true;freefall=false;alert=0;grip={};
     unwind=0;
     foot=pin(scene,s,clampPoint(s,p));
@@ -268,8 +278,9 @@ bool Ride::follow(Placement& pos,const Snapshot& scene,const Graph& graph,Route&
     if(!bound&&!place(pos,scene,graph,from,r.steps.front().start))return false;
     stop();path=std::move(r.steps);tempo=a.tempo;
     goal=pin(scene,graph.surfaces[index],path.back().end);
-    inquiry.crossed=!zy&&goal.interior!=Interior::None&&goal.kind==Kind::Shelf&&
-        (foot.kind==Kind::Floor||foot.host==goal.host)&&foot.owner!=goal.owner;
+    inquiry.crossed=goal.interior!=Interior::None&&goal.kind==Kind::Shelf&&
+        (foot.kind==Kind::Floor||foot.host==goal.host)&&
+        (foot.owner!=goal.owner||(zy&&vertical(foot.kind)));
     g=a.gravity;arrived=false;
     if(move()==3||move()==4)hold=move()==3?.15:dropPause;
     // Finish emerging before the first step, even on a cursor retreat.
@@ -289,7 +300,7 @@ void Ride::refresh(Placement& pos,const Snapshot& scene,const Graph& graph,const
     // last real pin. A lost support releases at the old position.
     auto anchor=foot;
     int contact=surface;
-    bool sliding=false;
+    bool sliding=false,cardScroll=false;
     if(!flight()&&(contact=resolve(anchor,scene,graph,&sliding))<0){
         lost("支撑关闭、遮挡或移出可见区");return;
     }
@@ -302,6 +313,56 @@ void Ride::refresh(Placement& pos,const Snapshot& scene,const Graph& graph,const
             lost("面板收起 · 重新落脚");return;
         }
         if(anchor.interior==Interior::Divider)studies.transport(localX,localY,turn,h);
+        if(anchor.interior==Interior::Card&&sliding&&horizontal(foot.kind)&&localY!=0){
+            cardScroll=true;
+            const double signedRun=localY/std::max(1,h);
+            const int dir=signedRun>0?1:-1;
+            // A one-pixel correction at the end of a scroll must not
+            // flip the glance. Count each leg in the host's local frame.
+            if(confirm>0)afterScroll={};
+            const int threshold=std::max(10,int(std::ceil(.30*h)));
+            if(dir!=cardDirection){
+                if(cardDirection&&afterScroll.travel>=threshold/3)cardSpeed+=cardDirection*2.6;
+                afterScroll.travel=0;
+            }
+            if(std::abs(localX)<=2){
+                afterScroll.travel=std::uint16_t(std::min(threshold,int(afterScroll.travel)+
+                                                         int(std::lround(std::abs(localY)))));
+                if(afterScroll.travel>=threshold){
+                    if(afterScroll.direction==-dir)afterScroll.reversed=true;
+                    afterScroll.direction=std::int8_t(dir);
+                }
+            }else afterScroll={};
+            cardDirection=dir;cardRun=std::clamp(signedRun/std::clamp(supportDt>0?supportDt:changeTime,.005,.12),-6.,6.);
+            confirm=0;
+        }else if(anchor.interior==Interior::Card&&(dx||dy)){
+            // Window transport and dragging a panel sideways do not
+            // restart the page's settling timer.
+            resetCard();
+        }
+    }
+    if(!flight()&&graph.surfaces[contact].retiring&&
+       (!previous||surface<0||surface>=int(previous->surfaces.size())||!previous->surfaces[surface].retiring)){
+        // Keep only the loaded strand. End old errands, then leave from
+        // this precise foothold via a verified route, or let gravity take over.
+        if(move()==2&&elapsed>0){lost("转角离开前台");return;}
+        foot=anchor;surface=contact;stop();inquiry.pending=false;inquiry.crossed=false;
+        perch=0;look=.52;
+        if(horizontal(foot.kind)&&allowRetreat){
+            for(int pass=0;pass<2;++pass)for(int j=0;j<int(graph.surfaces.size());++j){
+                auto& e=graph.surfaces[j];
+                if(e.retiring||e.display!=foot.display||!horizontal(e.kind)||
+                   (pass==0?e.hwnd!=foot.host:e.kind!=Kind::Floor)||
+                   x<e.a.x+.53*h||x>e.b.x-.53*h)continue;
+                const auto a=ability(pos,o);
+                auto escape=graph.plan(surface,foot.point,j,{x,e.a.y},a);
+                if(escape.steps.empty()||escape.cost>1.70)continue;
+                if(follow(pos,scene,graph,std::move(escape),a)){
+                    escaping=true;hold=std::max(.20,hold);reason="离开面板 · 退回窗沿";return;
+                }
+            }
+        }
+        hold=.54;reason="面板退到后台 · 看一眼下方";publish(pos);return;
     }
     // Reindex an unchanged route when unrelated windows change Z order.
     // Never restart a corner while the skirt is pivoting around it.
@@ -317,7 +378,7 @@ void Ride::refresh(Placement& pos,const Snapshot& scene,const Graph& graph,const
             for(int j=0;j<int(graph.surfaces.size());++j){
                 const auto& s=graph.surfaces[j];
                 if(s.hwnd!=before.hwnd||s.generation!=before.generation||s.kind!=before.kind||
-                   s.interior!=before.interior||s.host!=before.host||s.display!=before.display)continue;
+                   s.retiring!=before.retiring||s.interior!=before.interior||s.host!=before.host||s.display!=before.display)continue;
                 // The far end of a moving card may scroll out of view during
                 // a turn. The entire remaining stride must still belong to
                 // a single exposed fragment, including the pivot itself.
@@ -338,7 +399,7 @@ void Ride::refresh(Placement& pos,const Snapshot& scene,const Graph& graph,const
             if(((dx||dy)&&(step.move==Move::Jump||step.move==Move::Drop))||
                !remap(step.from,enter,along?step.end:enter)||
                !remap(step.to,along?enter:step.end,step.end)){intact=false;break;}
-            if(frontDrop(step)&&std::none_of(graph.descents.begin(),graph.descents.end(),[&](const Graph::Descent& lane){
+            if(frontDrop(step)&&graph.surfaces[step.from].display==graph.surfaces[step.to].display&&std::none_of(graph.descents.begin(),graph.descents.end(),[&](const Graph::Descent& lane){
                 return lane.from==step.from&&lane.to==step.to&&
                        step.start.x>lane.left&&step.start.x<lane.right;
             })){intact=false;break;}
@@ -393,10 +454,10 @@ void Ride::refresh(Placement& pos,const Snapshot& scene,const Graph& graph,const
     foot=anchor;surface=contact;
     // Balance first. A moving thumbnail should carry an idle pet instead
     // of causing the autonomous planner to start a drop mid-scroll.
-    if(sliding&&dy&&foot.interior==Interior::Card&&!routing()&&!reroute&&horizontal(foot.kind))
+    if(cardScroll&&!routing()&&!reroute)
         hold=std::max(hold,.26);
     const double dt=std::clamp(supportDt>0?supportDt:changeTime,.003,.12);
-    if(dx||dy){
+    if(dx||dy||cardScroll){
         carryX=std::clamp(dx/dt,-9.*h,9.*h);
         carryY=std::clamp(dy/dt,-10.*h,10.*h);
         changeTime=0;
@@ -577,6 +638,25 @@ void Ride::yieldTo(Point pointer){
 void Ride::feel(double dt,const Graph& graph,bool expressive){
     auto& q=inquiry;
     const bool attached=!flight()&&foot.interior!=Interior::None&&surface>=0&&surface<int(graph.surfaces.size());
+    q.signalling=std::max(0.,q.signalling-dt);
+    const bool idle=attached&&expressive&&!routing()&&!reroute&&!escaping&&!slide;
+    const bool attentive=idle&&foot.interior==Interior::Card&&foot.kind==Kind::Shelf&&
+        !graph.surfaces[surface].retiring&&!grip.duration&&!watch&&!probe&&!returnLook&&!unload&&
+        !q.peek&&!q.t&&!q.concern&&!q.courtesy&&!q.ack&&!q.glance&&!q.signalling;
+    if(!attentive){confirm=0;afterScroll={};}
+    if(cardDirection&&changeTime>.09){
+        // The settling threshold usually falls inside a frame. Charge
+        // only the overshoot to keep the glance in time at low refresh rates.
+        if(afterScroll.direction)confirm=std::max(0.,.71-(changeTime-.09));
+        cardDirection=0;cardRun=0;
+    }else confirm=std::max(0.,confirm-dt);
+    if(!confirm&&!cardDirection)afterScroll={};
+    if(afterScroll.direction)q.pending=false; // one reaction to this landing
+    for(double left=std::min(dt,.2);left>0;left-=.009){
+        const double d=std::min(.009,left);
+        cardSpeed+=(124*(cardRun/6-cardLag)-14*cardSpeed)*d;
+        cardLag+=cardSpeed*d;
+    }
     q.cooldown=std::max(0.,q.cooldown-dt);q.rest=std::max(0.,q.rest-dt);
     q.yieldPause=std::max(0.,q.yieldPause-dt);
     if(q.courtesy>0){
@@ -597,7 +677,6 @@ void Ride::feel(double dt,const Graph& graph,bool expressive){
         q.velocity+=(225*(pressure-q.load)-18*q.velocity)*d;
         q.load+=q.velocity*d;
     }
-    const bool idle=attached&&expressive&&!routing()&&!reroute&&!escaping&&!slide;
     const bool reactive=idle&&foot.interior==Interior::Divider&&q.ack<=0&&q.concern<=0&&
                         q.glance<=0&&q.courtesy<=0;
     float clearSide=1;
@@ -616,12 +695,17 @@ void Ride::feel(double dt,const Graph& graph,bool expressive){
                      graph.surfaces[surface].b.x-x>=.76*h;
     if(q.peek>0){
         if(!idle||!cover||q.concern>0||q.fade<1)q.fade=std::max(0.,q.fade-dt/.21);
-        q.peek+=dt;
-        if(q.peek>=peekDuration||q.fade<=0)q.peek=0;
+        // Hide the bean a little longer if a watching plum actually catches
+        // the first peek. Wait is bounded even if the gaze is held.
+        const bool caught=zy&&q.watched&&q.peek>.96&&q.peek<1.41&&q.seenFor<1.02;
+        if(caught)q.seenFor+=dt;
+        q.shy=std::clamp(q.shy+(caught?1:-1)*dt/.34,0.,1.);
+        if(!caught)q.peek+=dt*(zy?(q.peek<.68?1.:q.peek<1.62?.86:1.04):1.);
+        if(q.peek>=peekDuration||q.fade<=0)q.peek=q.seenFor=q.shy=0;
     }
     if(q.pending&&age>.18&&!routing()){
         q.pending=false;
-        if(cover&&idle&&q.peekRest<=0&&q.ack<=0&&q.concern<=0&&q.courtesy<=0&&q.glance<=0&&
+        if(cover&&!(zy&&q.crossed&&cursor&&path[cursor-1].move==Move::Corner)&&idle&&q.peekRest<=0&&q.ack<=0&&q.concern<=0&&q.courtesy<=0&&q.glance<=0&&
            q.t<=0&&!studies.moving()&&age<1.1){
             const auto& edge=graph.surfaces[surface];
             q.side=x-edge.a.x>edge.b.x-x?-1:1;
@@ -654,6 +738,16 @@ void Ride::feel(double dt,const Graph& graph,bool expressive){
 void Ride::tick(double dt,Placement& pos,const Snapshot& scene,const Graph& graph,const Options& o,bool expressive){
     hit=rollDistance=0;
     age+=dt;changeTime+=dt;
+    probe=std::max(0.,probe-dt);
+    returnLook=std::max(0.,returnLook-dt);
+    unload=std::max(0.,unload-dt);
+    if(zy&&gripping()&&!routing()){
+        changeGrip+=dt*(3.7+6.2*fatigue);
+        if(letGo>0){
+            letGo=std::max(0.,letGo-dt);
+            if(letGo<=0)release("下方没有回程 · 松开触手");
+        }
+    }else letGo=0;
     inquiry.peekRest=std::max(0.,inquiry.peekRest-dt);
     tilt*=std::exp(-dt*9.);
     if(changeTime>.06){carryX*=std::exp(-18*dt);carryY*=std::exp(-18*dt);}
@@ -678,6 +772,7 @@ void Ride::tick(double dt,Placement& pos,const Snapshot& scene,const Graph& grap
             brace=std::max(brace,smooth((.15-hold)/.11));
         }else if(!grip.duration)brace=std::max(0.,brace-dt*4.6);
     }
+    if(!freefall&&!routing()&&surface>=0&&graph.surfaces[surface].retiring&&hold<=0)release("离开后台面板");
     if(!freefall&&!valid(foot.kind,o))release("攀爬已禁用");
     if(reroute&&retry<=0){
         reroute=false;
@@ -767,7 +862,7 @@ bool Ride::grab(const Snapshot& scene,const Graph& graph,const Options& o){
     double best=1e10;
     for(int i=0;i<int(graph.surfaces.size());++i){
         const auto& s=graph.surfaces[i];
-        if(!s.hwnd||!valid(s.kind,o)||s.length()<.72*h)continue;
+        if(s.retiring||!s.hwnd||!valid(s.kind,o)||s.length()<.72*h)continue;
         const auto& d=scene.displays[s.display];
         if(o.avoidFullscreen&&d.fullscreen)continue;
         Point at=clampPoint(s,{x,y});
@@ -812,7 +907,7 @@ bool Ride::catchInterior(Placement& pos,const Snapshot& scene,const Graph& graph
     Point contact{};
     double best=1e10;
     for(const auto& s:graph.surfaces){
-        if(!s.host||!valid(s.kind,o)||s.display<0||s.display>=int(scene.displays.size())||
+        if(s.retiring||!s.host||!valid(s.kind,o)||s.display<0||s.display>=int(scene.displays.size())||
            (o.avoidFullscreen&&scene.displays[s.display].fullscreen))continue;
         // Releasing with the lower half already straddling a card misses
         // the ordinary falling sweep. Settle only where the centre itself
@@ -922,8 +1017,17 @@ bool Ride::recover(double dt,const Snapshot& scene,const Graph& graph,const Opti
 }
 
 void Ride::hand(OrbPoint& orb,const Pose* pose)const{
-    if(zy||h<=0)return;
+    if(zy)return;
     const auto& q=inquiry;
+    if(probe>0||(q.peek>0&&q.peek<1.37)){
+        const double w=probe>0?pulse(probe,.04,.55,1.02):pulse(q.peek,.20,.70,1.37)*smooth(q.fade);
+        const double side=probe>0?probeSide:q.side;
+        // Swing round the near side rather than through the fruit.
+        orb.x+=float((side*1.14-orb.x)*w);
+        orb.z+=float((.72-orb.z)*w+2.8*w*(1-w));
+        orb.y+=float(((probe>0?.24:1.53)-orb.y)*w);
+    }
+    if(h<=0)return;
     if(q.t>0){
         // Bring the hand around the fruit instead of interpolating through
         // it. Unwrap the angle as the normal orbit crosses its rear seam.
@@ -990,7 +1094,7 @@ float Ride::conceal()const{
     // Even at the lowest point the crown remains visible and clickable.
     const double duck=.65*smooth((t-.13)/.46)*smooth((2.26-t)/.55);
     const double eyes=.31*smooth((t-.76)/.30)*smooth((1.60-t)/.28);
-    return float((duck-eyes)*smooth(inquiry.fade));
+    return float((duck-eyes*(1-smooth(inquiry.shy)))*smooth(inquiry.fade));
 }
 
 void Ride::inquiryPose(Pose& p)const{
@@ -1002,6 +1106,39 @@ void Ride::inquiryPose(Pose& p)const{
         p.lag-=.29f*load;
         p.tapLeft-=.3f*std::abs(load);p.tapRight-=.27f*std::abs(load);
     }else p.orbAngle+=.18f*load;
+    if(foot.interior==Interior::Card&&foot.kind==Kind::Shelf){
+        const float moving=float(std::clamp(-cardLag,-1.,1.));
+        const float up=std::max(0.f,moving);
+        // Look in the last sustained direction. After a genuine reversal,
+        // a smaller second glance checks the other end of the travelled path.
+        const float direction=-float(afterScroll.direction);
+        const float check=float(pulse(confirm,.15,.43,.69));
+        const float back=afterScroll.reversed?float(pulse(confirm,.015,.145,.275)):0;
+        const float glance=direction*(check-.45f*back);
+        p.gazeY+=.66f*glance-.64f*up;
+        p.pitch+=.14f*glance-.09f*moving;
+        p.eyeOpen+=.16f*check-.075f*back;
+        if(zy){
+            p.stretch-=.062f*up;
+            p.tapLeft-=.39f*up;p.tapRight-=.28f*up;p.lag+=.28f*moving;
+            const float lead=float(pulse(confirm,.20,.39,.60));
+            const float trail=float(pulse(confirm,.025,.23,.44));
+            (direction>0?p.tapLeft:p.tapRight)+=.45f*lead-.13f*trail;
+            (direction>0?p.tapRight:p.tapLeft)+=.31f*trail-.14f*lead;
+            p.stretch+=.025f*(lead-.65f*trail);
+        }else{
+            const float follow=float(pulse(confirm,.055,.30,.58));
+            p.orbAngle+=.46f*moving+.33f*direction*(follow-.35f*back);
+            p.orbRadius+=.10f*std::abs(moving);p.orbPulse+=.085f*check;
+        }
+    }
+    if(zy&&q.signalling>0){
+        const float pat=float(pulse(q.signalling,.38,.53,.69)+pulse(q.signalling,.04,.20,.35));
+        const bool left=q.friendAt.x<x;
+        (left?p.tapLeft:p.tapRight)+=.91f*pat;
+        (left?p.tapRight:p.tapLeft)-=.42f*pat;
+        p.lag-=.29f*pat;p.stretch-=.046f*pat;
+    }
     studies.balance(p,zy,q.t>0?1.f-float(smooth(q.fade)):1.f);
     if(q.peek>0){
         const double t=q.peek;
@@ -1017,6 +1154,8 @@ void Ride::inquiryPose(Pose& p)const{
             (side<0?p.tapLeft:p.tapRight)+=.67f*push-.47f*down;
             (side<0?p.tapRight:p.tapLeft)+=.55f*rise-.46f*push;
             p.lag+=.29f*down-.23f*push;
+            const float shy=float(smooth(q.shy));
+            p.eyeOpen*=1-.9f*shy;p.stretch-=.05f*shy;p.bend-=.07f*side*shy;
         }else{
             p.orbAngle+=side*(.36f*down-.47f*push);
             p.orbRadius-=.11f*float(conceal());
@@ -1178,7 +1317,7 @@ void Ride::falling(double dt,const Snapshot& scene,const Graph& graph,const Opti
         double best=1e20;
         if(y>=prevY||y>=b.bottom-r)for(int j=0;j<int(graph.surfaces.size());++j){
             const auto& s=graph.surfaces[j];const double line=s.a.y-r;
-            if(!horizontal(s.kind)||s.display!=display||line>y||line>=best)continue;
+            if(s.retiring||!horizontal(s.kind)||s.display!=display||line>y||line>=best)continue;
             if(s.kind==Kind::Shelf&&(line<prevY-.0001||line-r<b.top||
                (airTime<.12&&s.hwnd==foot.owner&&std::abs(foot.point.y-s.a.y)<.01&&prevY>=line-.01&&vy<4*h)))continue;
             const double q=std::clamp((line-prevY)/std::max(.00001,y-prevY),0.,1.);
@@ -1198,7 +1337,21 @@ void Ride::falling(double dt,const Snapshot& scene,const Graph& graph,const Opti
     }
 }
 void Ride::shape(Pose& p,double stride,double gait)const{
+    if(probe>0){
+        const float probeWeight=float(pulse(probe,.05,.56,1.02));
+        p.gazeX+=float(probeSide)*.78f*probeWeight;
+        p.bend+=float(probeSide)*.09f*probeWeight;
+        p.eyeOpen+=.21f*probeWeight;
+    }
     if(!bound)return;
+    if(returnLook>0&&!routing()){
+        const float glance=float(-probeSide*pulse(returnLook,.04,.57,1.12));
+        p.yaw+=.39f*glance;p.gazeX+=.81f*glance;p.bend+=.075f*glance;
+    }
+    if(zy&&unload>0&&!gripping()&&!flight()){
+        const float flop=float(pulse(unload,.015,.74,1.08));
+        p.stretch-=.13f*flop;p.eyeOpen*=1-.82f*flop;p.lag+=.24f*flop;
+    }
     const float weight=float(std::clamp(balance,-1.,1.));
     p.bend+=weight*(zy?.115f:.062f);
     p.roll+=weight*(zy?.068f:.125f);
@@ -1250,13 +1403,30 @@ void Ride::shape(Pose& p,double stride,double gait)const{
             (leading?p.tapLeft:p.tapRight)-=.36f*gripChange;
             p.bend+=.053f*gripChange*float(std::sin(turn));
         }
+        const float warning=letGo>0?float(smooth((.46-letGo)/.42)):0.f;
+        if(!routing()&&(fatigue>.34||letGo>0)){
+            const float strain=float(smooth((fatigue-.34)/.43));
+            const float sag=std::max(warning,float(smooth((fatigue-.77)/.22)));
+            const float trade=float(std::sin(changeGrip))*strain;
+            p.tapLeft+=.60f*trade-.25f*sag;
+            p.tapRight-=.60f*trade+.25f*sag;
+            p.lag+=.23f*trade+.21f*sag;
+            p.stretch+=.083f*sag;
+            p.gazeY-=float(.87*std::cos(turn))*sag;
+            p.eyeOpen-=.31f*strain-.21f*sag;
+        }
+        if(move()==2){
+            const float test=float(pulse(elapsed,.01,.12,.26));
+            (turn<0?p.tapRight:p.tapLeft)+=.71f*test;
+            p.bend+=float(std::sin(turn))*.073f*test;
+        }
         const float gripLoad=float(std::clamp(std::abs(carryX)/(5*h)+slide,0.,1.));
         p.tapLeft+=.32f*gripLoad;p.tapRight+=.36f*gripLoad;
         p.bend+=float(.038*slide*std::sin(turn));
         p.lag=std::clamp(p.lag+.40f*pull*weight+.17f*gripLoad,-1.f,1.f);
         p.stretch+=strength*(-.038f+.039f*pull*pace);
         p.bend-=.021f*weight*float(std::cos(stride-.37));
-        p.gazeX=std::clamp(float(-std::sin(turn)*vy/h*.55+std::cos(turn)*vx/h*.44),-1.f,1.f);
+        p.gazeX=std::clamp(float(-std::sin(turn)*(vy/h*.55+(!routing()?.8*std::max(double(warning),smooth((fatigue-.77)/.22)):0.))+std::cos(turn)*vx/h*.44),-1.f,1.f);
     }
     if(!zy){
         const double lag=std::clamp(-vx/h*.055,-.22,.22);
@@ -1367,7 +1537,7 @@ void Ride::catchShelf(Placement& p,double oldX,double oldY,const Snapshot& scene
     const double r=.505*p.height(),dy=p.y()-oldY;
     int candidate=-1; double first=1e12;
     for(int i=0;i<int(graph.surfaces.size());++i){
-        const auto& s=graph.surfaces[i];if(s.kind!=Kind::Shelf)continue;
+        const auto& s=graph.surfaces[i];if(s.retiring||s.kind!=Kind::Shelf)continue;
         const double top=s.a.y-r;
         if(top<oldY-.51||top>p.y()+.5||top>=first||top-r<scene.displays[s.display].work.top)continue;
         const double u=std::clamp((top-oldY)/std::max(1.,dy),0.,1.);

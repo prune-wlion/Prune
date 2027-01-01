@@ -189,7 +189,17 @@ void Life::updateMind(Context w,int i,float dt){
         a.sleeping=sleeping;
         if(sleeping){remember(i,"入睡",i,.02f);++stats.naps;
             if(w.pair()){remember(1-i,"同伴睡着",i,0);m[1-i].wait=std::min(m[1-i].wait,1.35f);}}
-        else {a.napLock=68;remember(i,"睡醒",i,.09f);a.deferred=WakeStretch;a.wait=.88f;}
+        else {
+            a.napLock=68;
+            const bool night=w.hour>=22||w.hour<7;
+            const bool near=w.pair()&&w.distance()<4*w.gap();
+            body.lookOnWake(w.side(i),night,near);
+            const bool touch=body.touchedAwake();
+            remember(i,"睡醒",touch?2:i,touch&&night?.006f:.09f,touch?"被轻触":"自然醒");
+            a.deferred=touch?(night?RestEyes:Curious):
+                near?(w[1-i].wantsSleep()?KeepWatch:CheckIn):WakeStretch;
+            a.wait=.88f;
+        }
     }
     a.flinch=std::max(0.f,a.flinch-dt);
     a.napLock=std::max(0.f,a.napLock-dt);
@@ -331,7 +341,7 @@ void Life::finish(Context w,int i){
     if(id==S(Startled))a.deferred=a.draw()<.45f?Wary:Flinch;
     if(id==S(Flinch))a.deferred=Brace;
     if(id==S(LetDown)&&(v[Mood]<.60f||v[Social]>.76f))a.deferred=Lonely;
-    if(id==S(WakeStretch))a.deferred=MorningStretch;
+
     if(goal==Walk&&w.pair()&&w.distance()>5*w.gap()&&v[Social]>.65f)a.deferred=SeekFriend;
     // A completed action already owns a rest interval. Spend part of it
     // on a quiet afterthought, without changing anyone's next decision.
@@ -353,6 +363,24 @@ void Life::decide(Context w,int i){
     const bool sleeping=w.pair()&&w[1-i].wantsSleep();
     const float far=sat((float(w.distance())/w.gap()-1.7f)/4);
     const bool social=w.pair()&&!sleeping&&!link.active()&&socialDelay<=0&&!w[1-i].pos.moving();
+    // A later offer belongs to the resident who put it off. Re-evaluate
+    // its resources now, without stealing a sleeping or busy partner.
+    if(a.promised>=0&&now>=a.expires)a.promised=-1;
+    if(a.promised>=0&&now>=a.revisit&&social&&receptive(w,1-i)&&
+       a.deferred<0&&b.node.goal!=Nap&&w.f.scene==Friendship::Free){
+        int g=a.promised;
+        bool game=v[Energy]>.38f&&v[Quiet]<.7f&&b.needs[Energy]>.18f;
+        bool valid=g==JoinNap?(v[Energy]<.68f&&b.needs[Energy]<.75f&&
+            a.napLock<=0&&b.napLock<=0&&w.f.napCooldown<=0):
+            game&&(g!=Pass||w.green)&&((g!=Pass&&g!=Share)||propDelay<=0);
+        if(valid&&request(w,i,g)){
+            scores.push_back({1.5f,g});++stats.selected[g];
+            a.frequency[g]+=1;a.ready[g]=now+12;
+            a.reason=Text("想起刚才的约定 · ")+motive(g);
+            remember(i,"回访",1-i,.022f,motive(g));a.promised=-1;
+            return;
+        }
+    }
     const float hesitate=a.recall("邀请被拒",now), fear=a.recall("被捉弄",now);
     const float need=v[Social]*.62f+.28f*tr[Affection]+.19f*bond[Closeness]-.64f*hesitate-.32f*fear;
     const float fun=v[Play]*.55f+.29f*v[Energy]+.18f*v[Mood]-.23f*v[Quiet];
@@ -439,7 +467,7 @@ void Life::joint(Context w,Step step,int leader,int partner){
         // Leave more time for the actual toy. Keep handling short, but allow
         // for the table distance instead of whipping props across a wide gap.
         float d=step==Using?toy::duration(prop.item):0;
-        if(step==Inspect)d=1.17f;
+        if(step==Inspect)d=link.goal==Share&&link.round?toy::duration(prop.item):1.17f;
         if(step==Open||step==Pack)d=1.52f;
         if(step==Give||step==Returning)
             d=std::clamp(1.32f+.186f*w.distance()/std::min(w.p.pos.height(),w.z.pos.height()),1.6f,3.8f);
@@ -456,6 +484,7 @@ void Life::approach(Context w){
     float room=(1-bond[Closeness])*.38f+bond[Friction]*.37f;
     if(link.goal==Share||link.goal==Help||link.goal==Pass||link.goal==Use)room+=.49f;
     if(link.goal==PlayTogether||link.goal==JoinNap)room=0;
+    if(link.goal==Console)room*=.24f;
     int space=int((1+room)*w.gap());
     if(w.distance()>3*w.gap()&&w.distance()>space+3){
         // Close long distances from both ends. Neither can cross the other
@@ -492,9 +521,16 @@ bool Life::request(Context w,int i,int goal,bool forced){
         if(turn.active()&&turn.duration>=4.f)return false;
     if(goal==Use||goal==Share||goal==Help){
         if(std::all_of(pulled.begin(),pulled.end(),[](bool used){return used;}))pulled.fill(false);
-        int k=int(m[i].draw()*20);
-        while(pulled[k])k=(k+1)%20;
-        prop.item=k;prop.home=prop.owner=i;
+        // Draw without replacement. Favourites bias the order, never
+        // eligibility. The giver usually thinks of the recipient first.
+        const int taste=goal==Share&&m[i].draw()<.77f?j:i;
+        float best=-1;
+        for(int k=0;k<20;++k)if(!pulled[k]){
+            float score=m[i].draw()+m[taste].toyLikes[k]*.23f;
+            if(goal==Help&&k==0)score+=3; // a jammed pinwheel
+            if(score>best){best=score;prop.item=k;}
+        }
+        prop.home=prop.owner=i;
     }
     link={};link.serial=++seq;link.goal=goal;link.lead=i;
     if(forced)m[i].reason="外部情境触发意图";
@@ -527,6 +563,16 @@ void Life::advance(Context w){
         return;
     }
     if(link.step==Asking){
+        // Allow a brief exchange across the end of a rest. If the other
+        // resident is settling in, lower the greeting and yield the lane.
+        if(link.time>=.3f&&(w[j].motion.restLeft()>1.9f||b.node.goal==Nap)){
+            remember(i,"轻声收手",j,0,motive(goal));
+            a.reason="先让同伴歇一会儿";socialDelay=4;
+            prop={};link={};forceLose=false;
+            schedule(w,i,S(i?Shush:KeepWatch),Stay,1.68f);
+            a.wait=.75f;
+            return;
+        }
         if(!done(i))return;
         if(!receptive(w,j)){
             if(a.node.id!=S(Wait))schedule(w,i,S(Wait),goal);
@@ -555,11 +601,17 @@ void Life::advance(Context w){
         link.accepted=!exhausted&&score>.35f+.39f*b.draw();
         if(link.accepted){
             ++stats.accepted;say(j,"好呀");b.reason="愿意回应同伴";
+            if(a.promised==goal)a.promised=-1;
+            if(b.promised==goal)b.promised=-1;
             remember(i,"邀请被接受",j,.066f);remember(j,"接受邀请",i,.03f);
             pair(Reply,Acknowledge,goal==Help?Encourage:goal==Repair?Forgive:Accept);
         }else{
             ++stats.refused;say(j,"想先歇歇");b.reason="精力或回应意愿不足";
             remember(i,"邀请被拒",j,-.094f,"婉拒");remember(j,"暂缓",i,-.012f,"婉拒");
+            if(goal==Pass||goal==JoinNap||goal==Share||goal==PlayTogether){
+                b.promised=goal;b.revisit=now+12;b.expires=now+96;
+                b.memory.back().result=motive(goal);
+            }
             b.needs[Social]=sat(v[Social]+.09f);a.ready[goal]=now+32;
             pair(Declined,LetDown,Refuse);
         }
@@ -621,18 +673,49 @@ void Life::advance(Context w){
     case Part:release(w,link.accepted);break;
     case Open:
         pulled[prop.item]=true;++stats.objects[prop.item];
-        pair(Inspect,PropInspect,local?-1:PeekAhead);break;
+        // Sometimes the giver can't resist trying a favourite once
+        // before passing it on. The open toy stays in its owner's hand.
+        if(goal==Share&&a.toyLikes[prop.item]>b.toyLikes[prop.item]&&
+           a.draw()<.22f+.48f*a.traits[Mischief]){
+            link.round=1;
+            pair(Inspect,interact(prop.item),RequestTurn);
+        }else pair(Inspect,PropInspect,local?-1:PeekAhead);
+        break;
     case Inspect:
         if(local)pair(Using,interact(prop.item),-1);
         else {prop.receiver=j;say(i,goal==Help?"能帮忙看看吗":"给你玩");pair(Give,PropOffer,PropReceive);}
         break;
     case Give:
+        if(goal==Help){
+            link.mended=b.draw()<.16f+.36f*bond[Duet]+.22f*v[Energy]+.13f*b.traits[Patience];
+        }
         prop.owner=j;prop.receiver=-1;++stats.transfers;
         remember(j,"收到物品",i,.083f);
         pair(Using,PropShare,goal==Help?PropMend:interact(prop.item));
         break;
     case Using:
-        if(!local){prop.receiver=i;say(j,goal==Help?"修好啦":"还给你");pair(Returning,PropReceive,PropOffer);}
+        if(goal==Help&&!link.mended&&!link.tryingAgain){
+            link.tryingAgain=true;
+            link.mended=b.draw()<.30f+.38f*bond[Trust]+.24f*v[Energy];
+            remember(j,"换个角度",i,0,"再试一次");
+            pair(Using,Encourage,PropMend);break;
+        }
+        if(goal==Help){
+            for(int k:{i,j})remember(k,link.mended?"修好了":"仍然卡住",j,link.mended?.08f:-.018f);
+        }
+        if(local||goal==Share){
+            auto& likes=m[local?i:j].toyLikes;
+            int k=prop.item;
+            const int affinity=local?i:j;
+            // Books, paper boats and light for prune, spinning and
+            // percussive toys for zy. Mood and success reinforce familiarity.
+            bool familiar=affinity?(k==0||k==3||k==8||k==10):(k==1||k==4||k==6||k==17);
+            int gain=(m[affinity].needs[Mood]>.54f?1:0)+int(familiar)+int(!local);
+            int old=*std::max_element(likes.begin(),likes.end());
+            if(old==7&&gain>0)for(auto& n:likes)if(n)--n;
+            likes[k]=static_cast<unsigned char>(std::min(7,int(likes[k])+gain));
+        }
+        if(!local){prop.receiver=i;say(j,goal==Help?(link.mended?"修好啦":"还没修好"):"还给你");pair(Returning,PropReceive,PropOffer);}
         else pair(Pack,PropStow,-1);
         break;
     case Pack:release(w,true);break;
@@ -642,17 +725,43 @@ void Life::advance(Context w){
     case Catching:
         if(forceLose||b.draw()<.16f+.24f*(1-bond[Duet])){
             forceLose=false;remember(1,"弄丢绿球",1,-.13f,"意外");say(1,"帮我找找");
+            // The slipping hand determines which way the ball rolls.
+            // Keep the catch on this monitor and assign it to the nearer pet.
+            const auto& pos=w.z.pos;
+            float h=float(pos.height()),d=float(w.side(0));
+            float x=pos.x()-d*.53f*h;
+            float speed=m[1].draw();
+            float target=x+d*(speed<.47f?-(.37f+speed*.93f):.62f+speed*1.04f)*h;
+            link.spill=std::clamp(target,float(pos.minX()),float(pos.maxX()));
+            link.boundary=target!=link.spill;
+            link.finder=link.boundary?0:
+                (std::abs(link.spill-w.p.pos.x())<std::abs(link.spill-w.z.pos.x())?0:1);
             pair(Missing,i?OrbLose:Warn,i?Warn:OrbLose);
         }else if(!link.round++&&m[1].draw()<m[1].traits[Mischief]){
+            link.hidden=true;link.finder=1;
             pair(HideBall,i?OrbHide:Puzzled,i?Puzzled:OrbHide);
         }else {
             prop.receiver=0;pair(Returning,i?OrbReturn:OrbRecall,i?OrbRecall:OrbReturn);
         }
         break;
-    case HideBall:case Missing:
-        ++stats.searches;pair(Seeking,i?OrbSeek:OrbChase,i?OrbChase:OrbSeek);break;
-    case Seeking:
-        remember(0,"找到绿球",1,.085f);pair(Found,i?OrbFind:Determined,i?Determined:OrbFind);break;
+    case HideBall:case Missing:{
+        ++stats.searches;
+        int seeker=link.hidden?OrbSeek:link.boundary?OrbRecall:OrbChase;
+        int watching=link.hidden?Puzzled:Warn;
+        int k=link.finder;
+        pair(Seeking,i==k?seeker:watching,i==k?watching:seeker);
+        if(!link.hidden&&!link.boundary){
+            auto& pos=w[k].pos;
+            int d=link.spill>pos.x()?1:-1;
+            float advance=std::abs(link.spill-pos.x())-.52f*pos.height();
+            if(advance>pos.height()*.12f)move(w,k,pos.x()+d*int(advance),2.6f);
+        }
+        break;}
+    case Seeking:{
+        int k=link.finder;
+        remember(0,"找到绿球",k,.085f,link.boundary?"边沿召回":link.hidden?"在触手下":"接住");
+        if(k)remember(1,"接住绿球",1,.08f);
+        pair(Found,i==k?OrbFind:Determined,i==k?Determined:OrbFind);break;}
     case Found:prop.receiver=0;pair(Returning,i?OrbReturn:OrbRecall,i?OrbRecall:OrbReturn);break;
     case Returning:
         ++stats.returns;prop.owner=prop.home;prop.receiver=-1;
@@ -668,11 +777,16 @@ void Life::advance(Context w){
 void Life::release(Context w,bool ok){
     const int i=link.lead;
     bool local=link.goal==Use;
+    const bool comfort=link.goal==Console;
+    const bool effort=link.goal==PlayTogether||link.goal==Concert||link.goal==Pass;
+    const int tired=m[0].needs[Energy]<=m[1].needs[Energy]?0:1;
+    const bool settle=ok&&effort&&m[tired].needs[Energy]<.43f;
     if(local)propDelay=8;
     else{
         socialDelay=ok?5.5f:9.f;
         if(ok){
-            alter(Closeness,.022f);alter(Trust,.013f);alter(Duet,.037f);alter(Friction,-.035f);
+            alter(Closeness,comfort?.043f:.022f);alter(Trust,comfort?.054f:.013f);
+            alter(Duet,effort?.047f:comfort?.004f:.012f);alter(Friction,comfort?-.075f:-.035f);
         }
     }
     for(int k:{0,1})if(!local||k==i){
@@ -680,20 +794,33 @@ void Life::release(Context w,bool ok){
         a.wait=1.75f+a.draw()*2.2f;
         if(ok){
             remember(k,local?"物品探索":"一起完成",local?i:1-k,.044f);
-            n[Play]=sat(n[Play]-.21f);n[Energy]=sat(n[Energy]-(local?.034f:.072f));
+            n[Play]=sat(n[Play]-(comfort?.028f:.21f));
+            float cost=local?.034f:comfort?(k==i?.023f:-.039f):
+                effort?(.079f+.027f*a.traits[Activity]+(k==i?.014f:0)):.036f;
+            n[Energy]=sat(n[Energy]-cost);
+            if(comfort){
+                a.wait=k==i?.92f:.24f;
+                a.deferred=k==i?KeepCompany:Relieved;
+                n[Quiet]=sat(n[Quiet]-(k==i?.04f:.16f));
+            }else if(settle){
+                a.wait=k==tired?.14f:.86f;
+                a.deferred=k==tired?CatchBreath:Nestle;
+                n[Quiet]=sat(n[Quiet]+(k==tired?.23f:.11f));
+            }
             n[Curiosity]=sat(n[Curiosity]-(local?.29f:.1f));
             if(!local)n[Social]=sat(n[Social]-.39f);
             if(link.goal==Concert)n[Quiet]=sat(n[Quiet]+.13f);
             if(link.ticket>=0)remember(k,name(link.ticket),i,.024f);
             if(link.goal==JoinNap)a.napLock=75;
-            if(local||link.goal==Console||link.goal==Repair)a.deferred=Content;
+            if(local||link.goal==Repair)a.deferred=Content;
+            if(link.goal==Help)a.deferred=link.mended?Proud:Puzzled;
         }else if(k==i)a.deferred=LetDown;
         if(!local)a.ready[link.goal]=std::max(a.ready[link.goal],now+19);
         if(!w[k].wantsSleep())a.reason=ok?"心满意足，缓一缓":"留点空间";
         a.node={};
     }
     log(ok?"收势，释放占用":"各自安静一会儿");
-    if(ok&&!local&&link.goal!=JoinNap&&w.pair()&&w.green&&w.ready(0)&&w.ready(1)&&
+    if(ok&&!local&&!comfort&&!settle&&link.goal!=JoinNap&&w.pair()&&w.green&&w.ready(0)&&w.ready(1)&&
        w.f.scene==Friendship::Free&&activity<.64f&&w.distance()>=Friendship::contact(w.p,w.z)&&
        w.distance()<=2.65f*w.gap()){
         const int family=link.goal==Concert?2:(link.goal==PlayTogether||link.goal==Joke)?1:
@@ -783,20 +910,41 @@ void Life::updateProp(Context w,float dt){
             if(s==Lend&&(f==0||p.anchorY==0)){p.anchorX=x;p.anchorY=y;}
             if(s==Lend){x=p.anchorX;y=p.anchorY;}
             float loft=.57f*std::max(h,z)+.06f*w.distance();
-            p.x=mix(x,bx,a);p.y=mix(y,by,a)-4*a*(1-a)*loft;
+            bool direct=s==Returning&&link.finder==0;
+            float fromX=direct?w.p.pos.x()+dir*.47f*h:bx;
+            float fromY=direct?w.p.pos.y()+.11f*h:by;
+            p.x=mix(x,fromX,a);p.y=mix(y,fromY,a)-4*a*(1-a)*(direct?.16f*h:loft);
             p.depth=mix(orb.z*50*h/std::max(h,z),46.f,ease(a*3.5f));
             p.present=a>.001f;
-            p.owner=a<.02f?0:a>.98f?1:-1;
+            p.owner=direct||a<.02f?0:a>.98f?1:-1;
         }else if(s==Catching){
             p.depth=46;
             float volley=toy::arc(u,.14f,.537f)+.62f*toy::arc(u,.537f,.858f);
             p.x-=dir*unit*.145f*volley;p.y-=unit*.73f*volley;
         }else if(s==HideBall||s==Missing||s==Seeking||s==Found){
-            // The ball keeps its radius. It drops to the floor, bounces
-            // once, then passes behind the actual depth mesh of zy's skirt.
+            // A deliberate tuck leaves the green rim peeking from under
+            // the near skirt. A slip rolls across its front instead.
             const float rim=w.z.pos.x()-dir*(.70f*z+p.size*.5f);
-            const float cover=w.z.pos.x()-dir*.20f*z;
+            const float cover=w.z.pos.x()-dir*.615f*z;
             const float ground=floor-.5f*p.size;
+            if(!link.hidden){
+                const float a=s==Missing?u:1.f;
+                const float drop=sat(a/.36f);
+                const float roll=toy::glide(sat((a-.23f)/.76f));
+                p.x=mix(bx,link.spill,.21f*drop+.79f*roll);
+                p.y=mix(by,ground,drop*drop)-unit*(.13f*toy::arc(a,.36f,.635f)+.04f*toy::arc(a,.635f,.80f));
+                p.depth=46;p.owner=a>.15f?-1:1;
+                if(s==Found){
+                    float catchUp=ease((u-.11f)/.77f);
+                    float cx=link.finder?bx:w.p.pos.x()+dir*.47f*h;
+                    float cy=link.finder?by:w.p.pos.y()+.11f*h;
+                    p.x=mix(link.spill,cx,catchUp);
+                    p.y=mix(ground,cy,catchUp)-unit*(link.boundary?.73f:.39f)*toy::arc(u,.11f,.88f);
+                    p.depth+=26*toy::arc(u,.11f,.88f);
+                    if(catchUp>.86f)p.owner=link.finder;
+                }
+                return;
+            }
             // Retrieval is a nudge out of hiding followed by a lift, not a
             // reversed recording of a falling ball.
             if(s==Found){
@@ -817,7 +965,12 @@ void Life::updateProp(Context w,float dt){
         }
         return;
     }
-    toy::place(p,w,link,u);
+    if(s==Inspect&&link.goal==Share&&link.round){
+        Exchange demonstrate=link;
+        demonstrate.goal=Use;demonstrate.step=Using;
+        toy::place(p,w,demonstrate,u);
+        if(p.item==0)p.rotor=u;
+    }else toy::place(p,w,link,u);
 }
 void Life::tick(float dt,Context w){
     now+=dt;
@@ -922,19 +1075,25 @@ bool Life::pose(Context w,int i,Pose& pose,OrbPoint& ball)const{
         int side=n.side;
         if(prop.present&&link.goal==Use&&i==prop.home)side=prop.x>w[i].pos.x()?1:-1;
         bool involved=link.goal!=Use||i==prop.home;
-        bool playing=involved&&link.step==Using&&prop.present;
+        bool playing=involved&&prop.present&&(link.step==Using||
+            (link.step==Inspect&&link.goal==Share&&link.round));
         if(prop.item>=0&&!prop.orb()&&involved&&prop.direction)
             side=i==prop.home?prop.direction:-prop.direction;
         signals::apply(n.id-original,i,n.phase(),side,(playing?.32f:1.f)*(.80f+.2f*m[i].needs[Energy]),pose,ball);
-        if(prop.present&&involved&&link.step!=Seeking&&n.id>=S(OrbShow)){
+        if(prop.present&&involved&&(n.id>=S(OrbShow)||link.step==Seeking||link.step==Found)){
             const float k=ease(n.phase()/.16f)*ease((1-n.phase())/.2f);
             const auto& pos=w[i].pos;
             pose.gazeX=mix(pose.gazeX,std::clamp((prop.x-pos.x())/pos.height(),-1.f,1.f),.66f*k);
             pose.gazeY=mix(pose.gazeY,std::clamp((pos.y()-prop.y)*1.65f/pos.height(),-1.f,1.f),.78f*k);
         }
         if(playing){
-            toy::respond(prop,i,prop.owner==i,side,pose);
-            if(i==0&&prop.owner==0&&w.green)toy::assist(prop,w.p.pos,pose,ball);
+            if(link.goal==Help){
+                toy::mend(prop,link,i,side,pose);
+                if(i==0&&w.green&&prop.item==0)toy::assist(prop,w.p.pos,pose,ball);
+            }else{
+                toy::respond(prop,i,prop.owner==i,side,pose);
+                if(i==0&&prop.owner==0&&w.green)toy::assist(prop,w.p.pos,pose,ball);
+            }
         }
         return true;
     }

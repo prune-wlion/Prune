@@ -62,11 +62,23 @@ int main(){
     }
     Performance show;Friendship f;
     for(int gesture=0;gesture<15;++gesture){
-        for(int k=0;k<6;++k){
-            int index=show.responseId(gesture);
-            assert(Performance::pointer(index)&&Performance::cast(index)==1+gesture/5);
-            assert(index==(k%3?120+(gesture/5)*10+(k%3-1)*5+gesture%5:65+gesture));
+        int last=-1,first=-1;
+        for(int pass=0;pass<2;++pass){
+            int seen=0;
+            for(int k=0;k<3;++k){
+                int index=show.responseId(gesture);
+                assert(Performance::pointer(index)&&Performance::cast(index)==1+gesture/5);
+                int base=120+gesture/5*10+gesture%5;
+                seen|=index==65+gesture?1:index==base?2:index==base+5?4:0;
+                assert(index!=last);
+                if(!k){assert(index!=first);first=index;}
+                last=index;
+            }
+            assert(seen==7);
         }
+        Performance quick{},slow{};
+        quick.path.strength=.88f;
+        assert(quick.responseId(gesture)!=slow.responseId(gesture));
     }
     for(int i=15;i<19;++i)assert(show.responseId(i)==65+i);
     for(int ticket=0;ticket<MoveDeck::Count;++ticket){

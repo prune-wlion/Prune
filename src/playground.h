@@ -46,6 +46,15 @@ struct Ride {
     double perch=0,unwind=0;
     double alert=0,brace=0,balance=0,swaySpeed=0,watch=0,peerX=0;
     double slide=0;
+    double probe=0,probeSide=1,returnLook=0;
+    double fatigue=0,changeGrip=0,unload=0,letGo=0;
+    double cardRun=0,cardLag=0,cardSpeed=0,confirm=0;
+    int cardDirection=0;
+    struct CardLook {
+        std::uint16_t travel=0; // physical pixels on this leg, capped at the attention threshold
+        std::int8_t direction=0; // last substantial leg, positive down the screen
+        bool reversed=false;
+    } afterScroll;
     Point handAt;
     // One inspection per landing. The support's normal load is independent
     // of the character's intentions and keeps settling during interruptions.
@@ -56,7 +65,8 @@ struct Ride {
         double t=0,side=1,fade=0,cooldown=0,load=0,velocity=0;
         double glance=0,rest=0,yieldPause=0;
         double concern=0,settle=0;
-        double peek=0,peekRest=0;
+        double peek=0,peekRest=0,shy=0,seenFor=0,signalling=0;
+        bool watched=false;
         // Short, interruptible reactions to a pointer or a partner. The
         // vector is kept in screen space until the current pose is known.
         double courtesy=0,ack=0;
@@ -71,7 +81,7 @@ struct Ride {
         }
     } inquiry;
     bool interiorActing()const{
-        return inquiry.t>0||inquiry.peek>0||inquiry.glance>0||inquiry.concern>0||inquiry.courtesy>0||
+        return probe>0||returnLook>0||unload>0||std::abs(cardLag)>.001||confirm>0||inquiry.signalling>0||inquiry.t>0||inquiry.peek>0||inquiry.glance>0||inquiry.concern>0||inquiry.courtesy>0||
                inquiry.ack>0||std::abs(inquiry.load)>.01||studies.moving();
     }
     // Render-only downward displacement in body heights. The physical pin
@@ -109,6 +119,7 @@ private:
     // and return checks. Never cache steps across a graph rebuild.
     bool follow(Placement&,const Snapshot&,const Graph&,Route&&,const Ability&);
     void advance(double,Placement&,const Snapshot&,const Graph&,const Options&);
+    void resetCard();
     void feel(double dt,const Graph&,bool expressive);
     void inquiryPose(Pose&)const;
     void attach(int,Point,const Snapshot&,const Graph&);

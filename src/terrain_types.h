@@ -34,6 +34,7 @@ struct WindowInfo {
     std::vector<Box> masks{};
     // Only a verified moving split, never inferred from a position jump.
     bool sliding=false;
+    bool retiring=false; // cached support only, no new arrivals
 };
 struct Snapshot {
     std::vector<Display> displays;
@@ -61,6 +62,7 @@ struct Surface {
     std::vector<int> adjacent;
     Interior interior=Interior::None;
     Window host=0;
+    bool retiring=false;
 };
 enum class Move { Walk, Climb, Corner, Jump, Drop };
 struct Step {

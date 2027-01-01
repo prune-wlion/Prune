@@ -42,6 +42,9 @@ struct Mind {
     std::array<float,6> needs{};
     std::array<float,5> traits{};
     Node node;
+    std::array<unsigned char,20> toyLikes{}; // learnt affinity, 0..7
+    int promised=-1;
+    double revisit=0,expires=0;
     std::deque<Memory> memory;
     std::array<double,NumMotives> ready{};
     std::array<double,count> last{};
@@ -84,7 +87,9 @@ struct Exchange {
     int lead=0,goal=0,round=0,ticket=-1,serial=0;
     Step step=None;
     float time=0,deadline=0;
-    bool accepted=false;
+    bool accepted=false,hidden=false,boundary=false,tryingAgain=false,mended=false;
+    int finder=1;
+    float spill=0;
     int other()const{return 1-lead;}
     bool active()const{return step!=None;}
 };
@@ -93,6 +98,7 @@ struct Possession {
     float x=0,y=0,size=0,age=0,u=0,depth=53;
     float floor=0,above=0,turn=0,bank=0,tilt=0,grip=0,anchorX=0,anchorY=0;
     int direction=0;
+    float rotor=-1; // negative uses the ordinary toy's spin
     bool present=false;
     bool orb()const{return item==20;}
 };

@@ -46,6 +46,28 @@ inline void assist(const Possession& p,const Placement& body,const Pose& pose,Or
     orb.y=std::clamp(blend(orb.y,by)+.94f*arc,-1.10f,1.53f);
     orb.z=blend(orb.z,2*z/h);
 }
+// Repair partners have different jobs regardless of who asked for help.
+// The plum holds the shaft. Two short breaths test it before the release.
+inline void mend(const Possession& prop,const Exchange& link,bool zy,int side,Pose& p){
+    const float t=prop.u;
+    float take=gate(t,.05f,.24f,.76f,.98f);
+    float breath=bump(t,.25f,.35f,.45f)+bump(t,.42f,.52f,.64f);
+    float read=bump(t,.56f,.76f,.97f);
+    float track=link.mended&&prop.item==0?6.2831853f*step(t,.51f,.95f):0;
+    p.gazeX+=side*.22f*read*std::sin(track);
+    p.gazeY+=read*(link.mended?.38f*std::cos(track):-.52f);
+    p.pitch+=read*(link.mended?.14f:-.135f);
+    p.yaw+=side*.24f*take;
+    p.roll+=side*(link.tryingAgain?-.14f:.083f)*take;
+    p.curl+=read*(link.mended?-.70f:.18f);
+    p.eyeOpen*=1-.43f*read;
+    if(zy){
+        p.mouth=std::max(p.mouth,.86f*breath);
+        p.bend+=side*.067f*breath;
+        p.stretch-=.058f*breath;
+        (side>0?p.tapRight:p.tapLeft)+=.55f*take;
+    }else p.stretch-=.034f*take;
+}
 // Per-item contact score. The partner is not a mirrored copy of the player.
 // A signed impulse leans the body, raises the native lobe and changes the eyes.
 inline void respond(const Possession& prop,bool zy,bool lead,int dir,Pose& pose){

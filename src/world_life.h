@@ -58,6 +58,7 @@ private:
         Weather sky=Clear;
         bool front=false;
         unsigned char motif=0;
+        bool card=false;
     };
     struct Resident {
         GaitStyles walks;
@@ -77,6 +78,9 @@ private:
         float weatherGain=0,weatherReach=0;
         OrbPoint weatherHand{};
         bool lastFront=false;
+        float bloomWeight=0;
+        double hintUntil=0,searchAfter=0;
+        float hintX=0;
         std::uint16_t soloViews=0; // two bits per sky; retained across room exits
     } r[2];
     struct Pair {
@@ -84,6 +88,9 @@ private:
         Tale event=Reunion;
         float elapsed=0;
         unsigned ready=0,done=0;
+        int response=0; // 1 enjoy together, 2 sleepy hug, 3 return
+        int favored=-1;
+
     } pair;
     struct Bag {
         std::array<int,playsPerGroup> ids{};
@@ -112,6 +119,8 @@ private:
     bool approach(State&,int,float,float,int,float tempo);
     void route(State&,life::Life&,int);
     void complete(State&,life::Life&,int);
+    void keepsakes(State&,float);
+    friend struct HomeProbe;
     int propose(const State&,life::Life&,bool sky,bool repair);
     bool agree(const State&,life::Life&,int lead,HomeMove response,Weather sky=Clear);
     void coordinate(State&,life::Life&,float);

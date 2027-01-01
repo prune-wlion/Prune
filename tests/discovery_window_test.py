@@ -102,7 +102,11 @@ class Discovery:
         p, z = self.p, self.z
         wait(lambda: p.m(102) >= 0, f"gesture {code} recognition", 1.25)
         actual = p.m(102)
-        check(actual == code, f"expected gesture {code}, got {actual}")
+        family = {code}
+        if 65 <= code < 80:
+            variant = 120 + ((code - 65) // 5) * 10 + (code - 65) % 5
+            family.update((variant,variant+5))
+        check(actual in family, f"expected gesture {code}, got {actual}")
         # Check the final poses submitted to the renderer, not only the
         # selected ID. Probe 91 is stretch, 92/93 side folds, 94 orb pulse.
         cues = {
@@ -128,7 +132,16 @@ class Discovery:
             84: lambda: p.m(94) > 1080,
             85: lambda: max(z.m(92), z.m(93)) > 1650,
         }
-        wait(lambda: p.m(102) == code and cues[code](), f"submitted pose for {code}", 2)
+        if actual == code:
+            wait(lambda: p.m(102) == code and cues[code](), f"submitted pose for {code}", 2)
+        else:
+            # The second and third replies have their own silhouettes.
+            actor = z if 70 <= code < 75 else p
+            fields = (77,78,79,91,92,93,94)
+            initial = [actor.m(field) for field in fields]
+            wait(lambda: p.m(102) == actual and
+                 max(abs(actor.m(k)-old) for k,old in zip(fields,initial)) > 75,
+                 f"moving submitted pose for reply {actual}", 2)
         check(p.pos() == self.origin[0], "Prune moved during gesture")
         if p.m(25):
             check(z.pos() == self.origin[1], "zy moved during gesture")

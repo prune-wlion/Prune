@@ -291,6 +291,28 @@ inline void prints(Solid& m,const State& s,const Room::Feedback& tap,float t,flo
             dab(m,{2,14,1},{6.7f,2.8f,.8f},j==3?sage:mist,.07f);
         }
         m.rod({0,-2,1.4f},{0,3,1.4f},1.55f,{maple},6);
+        if(j==1){
+            float sprout[2]{};
+            for(int i:{0,1}){
+                auto& k=s.keepsakes;
+                float f=(k.party&(1<<i))?1.f:step(k.ceremony[i],.14f,.81f);
+                sprout[i]=f;
+                if(f>.004f){
+                    float release=std::sin(f*pi);
+                    dab(m,{9+(i?3.f:-3.f)*f+release*(i?5.f:-6.f),3+17*(1-f),2.6f+2*release},
+                        {3.72f*f,1.86f*f,1.06f*f},i?sage:mist,(i?-.56f:.56f)*f);
+                }
+            }
+            float bloom=step(std::min(sprout[0],sprout[1]),.46f,1.f);
+            if(bloom>.01f){
+                for(int j=0;j<5;++j){
+                    float a=tau*j/5;
+                    dab(m,{9+3.8f*bloom*std::sin(a),-.5f-3.8f*bloom*std::cos(a),3},
+                        {2.56f*bloom,3*bloom,1.24f*bloom},j%2?0xffddb6:0xf4a09a,a);
+                }
+                dab(m,{9,-.5f,4.6f},{2.15f*bloom,2.15f*bloom,1.52f*bloom},0xffcb67);
+            }
+        }
         if(s.stories[memory[j]]){
             for(float side:{-1.f,1.f})
                 dab(m,{5+side*1.3f,17.5f,1.7f},{1.7f,2.8f,1.3f},0xffcd65,side*.62f,Glow);

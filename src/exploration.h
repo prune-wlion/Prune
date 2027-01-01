@@ -15,7 +15,21 @@ struct Explorer {
     struct Seen { Window window;std::uint64_t generation;double at; };
     std::deque<Seen> seen,felt;
     std::vector<std::uint64_t> reachable;
+    struct Exit {
+        Window owner; std::uint64_t token; Kind kind; Move how;
+        bool operator==(const Exit& b)const{
+            return owner==b.owner&&token==b.token&&kind==b.kind&&how==b.how;
+        }
+    };
+    std::vector<Exit> paths;
+    Move connection=Move::Jump;
+    Kind targetKind=Kind::Shelf;
     Window from=0;
+    struct Surveyed {Window owner;std::uint64_t generation;Kind kind;Point a,b;};
+    std::vector<Surveyed> rejected;
+    std::uint64_t startingAt=0;
+    int startDisplay=-1;
+    unsigned checked=0;
     std::uint64_t origin=0,opportunity=0;
     double rescan=0,notice=0,cooldown=0;
     bool dirty=true,surveyed=false,waiting=false;
@@ -31,6 +45,7 @@ struct Exploration {
     struct Passage {
         enum Phase { None, Call, Following, Below } phase=None;
         Window host=0;
+        int leader=0;
         std::uint64_t source=0,destination=0;
         double age=0,cooldown=0;
         unsigned calls=0,joined=0,declined=0,broken=0;
@@ -40,6 +55,7 @@ struct Exploration {
     void reset(life::Context w);
     void update(double dt,life::Life&, life::Context,const Snapshot&,const Graph&,const Options&,bool quiet=false);
     void choose(int,life::Life&, life::Context,const Snapshot&,const Graph&,const Options&);
+    void retrieve(life::Life&,life::Context,const Snapshot&,const Graph&,const Options&,int,double,unsigned);
     void relay(double dt,life::Life&,life::Context,const Snapshot&,const Graph&,const Options&,bool active);
 };
 }

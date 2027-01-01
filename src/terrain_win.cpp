@@ -56,7 +56,7 @@ bool unchanged(const Snapshot& a,const Snapshot& b){
         }) && std::equal(a.windows.begin(),a.windows.end(),b.windows.begin(),b.windows.end(),
         [](const WindowInfo& x,const WindowInfo& y){
                 return x.hwnd==y.hwnd && x.generation==y.generation && same(x.rect,y.rect)
-                    && x.interior==y.interior && x.sliding==y.sliding && x.edges==y.edges && x.host==y.host
+                    && x.retiring==y.retiring && x.interior==y.interior && x.sliding==y.sliding && x.edges==y.edges && x.host==y.host
                     && std::equal(x.masks.begin(),x.masks.end(),y.masks.begin(),y.masks.end(),same)
                 && x.eligible==y.eligible && x.occludes==y.occludes && x.app==y.app;
         });
@@ -233,6 +233,27 @@ struct Desktop::State {
     void cancelRead(HWND w){
         if(reading==w){reading=nullptr;sensor.reset();}
         if(sampling==w){sampling=nullptr;motionSensor.reset();}
+    }
+    // A short-lived egress pin contains only the published shape under a
+    // rider. No HWND observation ticket, UIA object or pixel buffer survives.
+    struct Egress {
+        WindowInfo pin;
+        Box ownerRect;
+        std::uint64_t generation;
+        Clock::time_point until;
+    };
+    std::vector<Egress> leaving;
+    void retire(HWND w,Clock::time_point now){
+        const auto host=Window(w);
+        auto owner=std::find_if(current.windows.begin(),current.windows.end(),
+            [host](const WindowInfo& a){return a.hwnd==host&&a.eligible;});
+        if(owner!=current.windows.end())for(auto& a:current.windows){
+            if(a.host!=host||a.retiring||!a.eligible||a.interior==Interior::Popup||
+               (a.hwnd!=riding[0]&&a.hwnd!=riding[1]))continue;
+            auto pin=a;pin.sliding=false;pin.retiring=true;
+            leaving.push_back({std::move(pin),owner->rect,owner->generation,now+1900ms});
+        }
+        revoke(w);
     }
     void revoke(HWND w){
         if(automatic==w)automatic=nullptr;
@@ -651,6 +672,12 @@ struct Desktop::State {
                     }
                 }
             }
+            if(grant==grants.end()&&w.eligible)for(auto& l:leaving){
+                if(l.pin.host!=w.hwnd||l.generation!=w.generation||!same(l.ownerRect,w.rect))continue;
+                if(std::any_of(scene.displays.begin(),scene.displays.end(),
+                    [&](const Display& d){return d.fullscreen&&overlap(d.screen,l.pin.rect);}))continue;
+                list.push_back(l.pin); // normal z clipping still applies
+            }
             list.push_back(std::move(w));
         }
         scene.windows=std::move(list);
@@ -748,6 +775,15 @@ struct Desktop::State {
     }
     bool service(Clock::time_point now){
         childPending=false;
+        const auto n=leaving.size();
+        leaving.erase(std::remove_if(leaving.begin(),leaving.end(),[&](const Egress& g){
+            const auto& a=g.pin;
+            if(now>=g.until||(a.hwnd!=riding[0]&&a.hwnd!=riding[1])||grants.count(HWND(a.host)))return true;
+            return std::none_of(current.windows.begin(),current.windows.end(),[&](const WindowInfo& w){
+                return w.hwnd==a.host&&w.generation==g.generation&&w.eligible&&same(w.rect,g.ownerRect);
+            });
+        }),leaving.end());
+        if(n!=leaving.size())republish=true;
         if(grants.empty()&&!republish)return false;
         if(exposureDirty)exposure(current,now);
         for(auto& [root,g]:grants)if(g.childMoved)followChild(root,g,now);
@@ -1226,7 +1262,7 @@ struct Desktop::State {
             else ++it;
         }
         if(!grants.empty())exposure(out,now);
-        if(!grants.empty()||republish)compose(out);
+        if(!grants.empty()||!leaving.empty()||republish)compose(out);
         if(unchanged(out,current))return false;
         out.revision=current.revision+1;
         current=std::move(out);
@@ -1333,9 +1369,10 @@ bool Desktop::poll(const Options& options,bool force,Window active){
         if(s.considerActive)s.dirty=true;
     }
     if(!wanted&&s.automatic)s.revoke(s.automatic);
+    if(!options.autoInterior&&!s.leaving.empty()){s.leaving.clear();s.republish=true;}
     if(s.considerActive&&now-s.focusSince>=180ms){
         s.considerActive=false;
-        if(s.automatic&&s.automatic!=wanted)s.revoke(s.automatic);
+        if(s.automatic&&s.automatic!=wanted)s.retire(s.automatic,now);
         const auto id=s.known.find(wanted);
         if(!s.grants.count(wanted)&&id!=s.known.end()&&!id->second.skipInterior&&
            !id->second.app.empty()&&!id->second.excluded&&!id->second.dead&&
@@ -1507,6 +1544,7 @@ unsigned Desktop::railCount(const WindowInfo& w)const{
     return unsigned(state_->grants.at(reinterpret_cast<HWND>(w.hwnd)).marks.size());
 }
 void Desktop::clearInterior(){
+    if(!state_->leaving.empty()){state_->leaving.clear();state_->republish=true;}
     if(state_->grants.empty())return;
     state_->sensor.reset();state_->reading=nullptr;
     state_->motionSensor.reset();state_->sampling=nullptr;state_->dirty=true;

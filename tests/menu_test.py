@@ -20,7 +20,7 @@ from record_bean import Surface
 OUT = win.ROOT / "verification" / "bean"
 CHAR, KEY, RIGHT_UP = 0x102, 0x100, 0x205
 RETURN, ESC, BACK, UP, DOWN = 13, 27, 8, 38, 40
-OPTIONS_HEIGHT = 325
+OPTIONS_HEIGHT = 356
 OPTIONS_SIZE_Y = 198.5
 OPTIONS_LOGIN_Y = 229.5
 OPTIONS_TERRAIN_Y = 260.5

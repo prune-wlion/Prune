@@ -93,9 +93,9 @@ void choices(){
     {
         Lab l;prepare(l);l.z.motion.perform(Action::Rest);
         ask(l,"invite");reach(l,None,14);
-        assert(l.brain.stats.timeouts==1&&recalls(l,0,"等待超时")&&!l.brain.stats.accepted);
-        assert(l.brain.stats.started[S(signals::Wait)]>0);
-        freeOfProps(l);pass("同伴尚在长休息，等待超时，释放预约");
+        assert(l.brain.stats.timeouts==0&&recalls(l,0,"轻声收手")&&!l.brain.stats.accepted);
+        assert(l.brain.stats.started[S(signals::KeepWatch)]>0&&l.z.motion.restLeft()>11.f);
+        freeOfProps(l);pass("同伴仍在长休息，轻声收手并释放预约");
     }
     {
         Lab l;prepare(l);l.inject("far",0);
@@ -339,12 +339,12 @@ void branching(){
         reach(l,Catching);const auto size=l.brain.prop.size;
         assert(l.brain.prop.present&&l.brain.prop.depth>0);
         reach(l,Seeking);
-        assert(l.brain.prop.present&&l.brain.prop.size==size&&l.brain.prop.depth<0);
-        assert(l.brain.prop.owner<0&&std::abs(l.brain.prop.x-l.z.pos.x())<l.z.pos.height()*.5f);
+        assert(l.brain.prop.present&&l.brain.prop.size==size&&l.brain.prop.depth>0);
+        assert(l.brain.prop.owner<0&&l.brain.prop.x==l.brain.link.spill&&!l.brain.link.hidden);
         l.inject("hide",1);l.advance(.2);freeOfProps(l);
         assert(!l.brain.stats.returns&&!recalls(l,0,"找到绿球"));
         assert(l.green&&recalls(l,0,"中断"));
-        pass("绿球保持原尺寸滚至 zy 身后，遮挡期间中止搜寻，清除占用且不误报找回");
+        pass("绿球保持原尺寸滚到真实落点，中止搜寻，清除占用且不误报找回");
     }
 }
 }

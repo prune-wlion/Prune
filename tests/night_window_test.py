@@ -42,6 +42,7 @@ def test(s):
             p.cmd(duo.WAKE)
             wait(lambda:not p.m(107) and not z.m(107),"all props removed",3)
             passed(f"Shared {i+3} at {a}/{b} DIP, zero drift, one click wakes zy alone")
+    (ROOT/'verification/hidden').mkdir(exist_ok=True,parents=True)
     if max(h,k)<221:panel.save(ROOT/'verification/hidden/ratios.png')
 
 if __name__=='__main__':

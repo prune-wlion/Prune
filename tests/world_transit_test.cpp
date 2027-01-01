@@ -1,7 +1,8 @@
 // Exercise the real Win32 Side Nest, graph and motors using synthetic monitor
 // and support geometry. No window from another process is inspected or moved.
-#include "world_travel.h"
+#include "little_world.h"
 #include "nest_camera.h"
+#include "room_space.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,236 @@ namespace {
 using namespace prune;
 using namespace prune::world;
 constexpr float dt=1.f/60;
+// Mimic the host's fixed Prune-then-zy order. A frame in which the second
+// actor finishes after the waiting pet has moved still needs a door owner.
+// No Engine::init: keep persistence, the GPU and all HWNDs out of this test.
+struct Pair {
+    Engine host;
+    Monitor monitor{0,0,2200,1220,96};
+    Placement pos[2];
+    terrain::Ride ride[2]{terrain::Ride(false),terrain::Ride(true)};
+    terrain::Snapshot data;
+    terrain::Graph map;
+    float step;
+    Pair(int view,bool left,int hz,int prune=58,int zy=46):step(1.f/hz){
+        auto& s=host.s;auto& n=host.n;
+        host.enabled=host.test=true;layout(s,0);
+        s.prefs.docking=s.prefs.lastDock=left?-1:1;
+        n.state=&s;n.view=n.drawer.level=view;
+        n.drawer.width=n.drawer.goal(s.prefs);n.fit(monitor);
+        n.origin=n.rect.y;n.scale=n.rect.scale;
+        n.surface.width=n.rect.w;n.surface.height=n.rect.h;
+        n.visibleWidth=view?n.rect.w:int(gripWidth);
+        n.left=left?monitor.left:monitor.right-n.visibleWidth;
+        n.residentDip[0]=prune;n.residentDip[1]=zy;
+        data.displays={{{0,0,2200,1280},{0,0,2200,1220},{0,1220,2200,1280},96}};
+        map.build(data);
+        for(int i:{0,1}){
+            pos[i].screens({monitor});pos[i].crawler(i!=0);pos[i].gravity(true);
+            int h=n.residentDip[i];
+            pos[i].restore(Transit::target(i,monitor,n,h),monitor.bottom-1,h,true);
+        }
+    }
+    void tick(){
+        host.s.time+=step;
+        for(int i:{0,1}){
+            host.advance(step,i,pos[i],host.n.residentDip[i],monitor,ride[i],data,map,{});
+            const float swing=host.transit.route[i].swing;
+            assert(swing>=0&&swing<=1);
+            if(!host.hidden(i))pos[i].tick(step);
+        }
+        host.present(step);
+    }
+};
+void holdForCompanion(int first,int view,bool left,int hz,bool cancel,int plum=58,int zy=46){
+    Pair pair(view,left,hz,plum,zy);
+    auto& e=pair.host;auto& s=e.s;
+    const int next=1-first;
+    auto& a=s.pet[first];auto& b=s.pet[next];
+    auto& wait=e.transit.route[next];
+    auto& p=pair.pos[next];
+    a.site=Approach;
+    int nod=-1,reply=-1;
+    bool received=false,withdrawn=false;
+    for(int k=0;k<24*hz;++k){
+        if(k==1)b.site=Approach;
+        if(cancel&&reply>=0&&!withdrawn){
+            b.site=Desktop;wait.reset();withdrawn=true;
+        }
+        const float old=e.openDoor;
+        const auto handle=e.n.leaf.knob(old);
+        const Site prev=b.site;
+        pair.tick();
+        assert(a.site!=Entering||b.site!=Entering);
+        assert(e.n.view==view&&e.n.drawer.level==view);
+        if(withdrawn){
+            assert(e.openDoor<=old+.0001f);
+            Pose pose{};OrbPoint ball{};
+            e.transit.pose(next,s,pose,ball);
+            assert(!pose.gazeX&&!pose.pitch&&ball.x==orbX&&ball.y==orbY);
+            if(a.site==Inside)break;
+        }
+        if(b.site==Approach&&wait.queued){
+            assert(p.grounded()&&!p.moving());
+            Pose offer=a.pose,answer{};OrbPoint hand{},ball=Orbit::at(3.4f);
+            e.transit.pose(first,s,offer,hand);e.transit.pose(next,s,answer,ball);
+            if(offer.pitch<-.08f&&nod<0)nod=k;
+            assert(std::abs(ball.x)+orbRadius*(1+answer.orbPulse)<1.62f);
+            assert(ball.y+orbRadius*(1+answer.orbPulse)<1.90f);
+            if(reply<0&&answer.gazeX*(left?-1:1)>.5f&&
+               (next?(left?answer.tapLeft:answer.tapRight)>.55f:ball.y>1.04f&&ball.z>.35f))
+                reply=k;
+            if(a.site==Inside)assert(std::abs(e.openDoor-wait.courtesy)<.0001f&&e.openDoor>.14f);
+        }
+        if(prev==Approach&&b.site==Entering){
+            assert(a.site==Inside&&wait.swing>.14f&&wait.swing<.21f);
+            assert(std::abs(old-e.openDoor)<.04f);
+            received=true;
+        }
+        if(!view&&b.site==Entering&&wait.courtesy>0){
+            if(e.openDoor<.20f){
+                auto knob=e.n.leaf.knob(e.openDoor);
+                assert(std::hypot(knob.x-handle.x,knob.y-handle.y)<1+430*pair.step);
+            }
+            if(next&&wait.stage==Journey::Mantle&&wait.t==0){
+                float x=wait.leaf.tip(wait.swing)+.48f*p.height();
+                assert(std::abs(wait.leaf.x(x)-p.x())<.51f);
+            }
+        }
+        if(b.site==Inside)break;
+    }
+    assert(nod>=0&&reply>nod&&a.site==Inside&&a.visits==1);
+    assert(cancel==withdrawn&&received!=cancel);
+    assert(b.site==(cancel?Desktop:Inside)&&b.visits==unsigned(!cancel));
+    assert(e.openDoor<.012f);
+}
+void insideSocket(bool left,int hz){
+    Pair pair(0,left,hz);
+    auto& e=pair.host;auto& a=e.s.pet[1];auto& j=e.transit.route[1];
+    auto& pos=pair.pos[1];
+    a.site=Leaving;a.x=doorFor(e.s).x;a.depth=36;
+    int rides=0,turns=0;
+    for(int k=0;k<12*hz&&a.site!=Desktop;++k){
+        pair.tick();
+        if(a.site!=Returning||j.stage!=Journey::OpenLeaf)continue;
+        const auto q=j.leaf.passenger(j.swing,j.wrap,j.startH);
+        assert(std::hypot(pos.x()-j.leaf.x(q.x),pos.y()-q.y)<.71f);
+        assert(std::abs(j.mount-j.leaf.out*(EdgeDoor::turn*j.swing-j.wrap*3.14159265f))<.0002f);
+        if(j.wrap==1&&j.swing>.06f)++rides;
+        if(j.wrap>0&&j.wrap<1)++turns;
+    }
+    assert(rides>0&&turns>0&&a.site==Desktop&&pos.grounded()&&!pos.projected());
+}
+void reverseDeparture(int i,bool left,int hz,Journey::Step when,bool resume=false){
+    Pair pair(2,left,hz);
+    auto& e=pair.host;auto& a=e.s.pet[i];auto& j=e.transit.route[i];
+    a.site=Leaving;a.x=128;a.depth=-111;a.y=a.worldY=floorY(0);a.visits=1;
+    bool turned=false,continued=false;
+    for(int k=0;k<24*hz&&a.site!=Inside&&a.site!=Desktop;++k){
+        if(!turned&&j.stage==when&&(when==Journey::WalkFloor?j.swing==1:j.t>.55f)){
+            e.go(1<<i,true);turned=true;
+        }
+        if(turned&&resume&&!continued&&j.stage==Journey::Unlatch&&j.t<.39f){
+            e.go(1<<i,false);continued=true;
+        }
+        const float x=a.x,y=a.worldY,z=a.depth,angle=j.swing;
+        pair.tick();
+        assert(std::hypot(a.x-x,a.worldY-y,a.depth-z)<330*pair.step);
+        if(turned&&!continued)assert(j.swing<=angle+.0001f);
+        if(j.stage==Journey::Unlatch){
+            assert(a.depth==space::aisle);
+            const RoomDoor panel(j.landingX);
+            const float sn=std::sin(j.swing*RoomDoor::turn),cs=std::cos(j.swing*RoomDoor::turn);
+            const float dx=panel.dir*(a.x-panel.hingeX),dz=a.depth-RoomDoor::hingeZ;
+            const float at=std::clamp(dx*sn+dz*cs,0.f,RoomDoor::width);
+            assert(std::hypot(dx-sn*at,dz-cs*at)>space::radius(i)+2);
+        }
+        if(!continued)assert(a.site==Leaving||a.site==Inside);
+    }
+    assert(turned&&continued==resume&&a.site==(resume?Desktop:Inside));
+    assert(a.visits==1&&!e.response[i].arrive&&!j.recall&&!j.swing);
+    if(!resume)assert(a.worldY==412&&e.openDoor==0);
+}
+enum class Change { Retire, Narrow, Reuse, MoveRoom, AfterLaunch, Redock };
+void changeSupport(int i,Change change){
+    Pair pair(2,false,60);
+    auto& e=pair.host;auto& n=e.n;auto& a=e.s.pet[i];auto& j=e.transit.route[i];
+    e.s.prefs.docking=0;e.s.prefs.floatY=70;
+    n.fit(pair.monitor);n.left=n.rect.x;n.origin=n.rect.y;
+    const auto gate=n.port();
+    const float x=gate.x-(i?.56f:1.32f)*pair.pos[i].height();
+    const int y=int(gate.y)+14;
+    pair.data.windows={{31,4,{int(x-280),y,int(x+330),1180},L"rail"}};
+    pair.map.build(pair.data);
+    int idx=terrain::nearest(pair.map,{x,double(y)},3);
+    assert(pair.ride[i].place(pair.pos[i],pair.data,pair.map,idx,{x,double(y)}));
+    a.site=Approach;
+    if(change!=Change::Redock){
+        pair.tick();
+        assert(a.site==Entering&&j.limited&&j.ledge==31);
+    }
+    auto& edge=pair.data.windows.front();
+    switch(change){
+    case Change::Redock:{
+        // The companion owns the door while this pet waits on a shelf.
+        // After redocking the same request must find the real floor.
+        auto& peer=e.s.pet[1-i];peer.site=Entering;
+        e.advance(pair.step,i,pair.pos[i],n.residentDip[i],pair.monitor,pair.ride[i],pair.data,pair.map,{});
+        assert(a.site==Approach&&j.queued&&j.limited&&j.ledge==31);
+        peer.site=Inside;e.s.prefs.docking=1;
+        n.fit(pair.monitor);n.left=n.rect.x;n.origin=n.rect.y;
+        for(int k=0;k<1800&&a.site!=Inside;++k){
+            pair.tick();
+            assert(!j.limited&&!j.ledge&&!j.generation);
+        }
+        assert(a.site==Inside&&a.visits==1);
+        return;
+    }
+    case Change::Retire:edge.retiring=true;break;
+    case Change::Narrow:edge.rect.right=int(x+2);break;
+    case Change::Reuse:++edge.generation;break;
+    case Change::MoveRoom:n.bodyDrag=true;n.left+=32;break;
+    case Change::AfterLaunch:
+        for(int k=0;k<300&&(j.stage!=(i?Journey::Climb:Journey::Leap)||j.t<=0);++k)pair.tick();
+        assert(j.stage==(i?Journey::Climb:Journey::Leap)&&j.t>0);
+        pair.data.windows.clear();break;
+    }
+    pair.map.build(pair.data);pair.tick();
+    if(change==Change::AfterLaunch){
+        for(int k=0;k<600&&a.site==Entering;++k)pair.tick();
+        assert(a.site==Inside&&a.visits==1);
+    }else{
+        assert(a.site==Desktop&&!a.visits&&!j.handOut&&!j.limited);
+        assert(pair.ride[i].bound==(change==Change::MoveRoom));
+        if(pair.ride[i].bound)assert(pair.ride[i].foot.owner==31&&pair.pos[i].grounded());
+    }
+}
+void overheadRelease(int i,bool left){
+    Pair pair(2,left,240);
+    auto& e=pair.host;auto& n=e.n;auto& s=e.s;auto& p=pair.pos[i];
+    auto& a=s.pet[i];auto& j=e.transit.route[i];
+    s.prefs.docking=0;s.pitch=90*radian;s.yaw=35*radian;
+    n.fit(pair.monitor);n.left=n.rect.x;n.origin=n.rect.y;
+    auto centre=[&](float x,float z){
+        return n.rect.toScreen(NestCamera(s).project(x,412-(i?22.5f:27.f),z));
+    };
+    a.site=Entering;j.dropped=true;j.scale=.31f;j.startH=float(p.height());
+    j.landingX=132;j.landingDepth=45;
+    auto goal=centre(j.landingX,j.landingDepth);
+    j.fromX=goal.x;j.fromY=goal.y-65;
+    for(int k=0;k<150&&a.site==Entering;++k)pair.tick();
+    assert(a.site==Inside&&std::hypot(p.x()-goal.x,p.y()-goal.y)<.71f);
+    a.site=Leaving;
+    for(int k=0;k<2400&&a.site==Leaving;++k)pair.tick();
+    const auto start=centre(left?424:8,36);
+    assert(a.site==Returning&&std::hypot(p.x()-start.x,p.y()-start.y)<.85f);
+    for(int k=0;k<20;++k)pair.tick();
+    const int x=p.x(),y=p.y();
+    n.bodyDrag=true;n.left+=500;n.origin-=110;
+    pair.tick();
+    assert(a.site==Desktop&&pair.ride[i].freefall);
+    assert(std::hypot(float(p.x()-x),float(p.y()-y))<1);
+}
 struct Trial {
     State state;
     Transit transit;
@@ -139,6 +370,9 @@ struct Trial {
     }
     void step(){
         auto& a=state.pet[actor];auto phase=a.site;
+        const auto stage=transit.route[actor].stage;
+        Pose previous=a.pose;OrbPoint hand{};
+        if(phase==Entering)transit.pose(actor,state,previous,hand);
         int oldX=pos.x(),oldY=pos.y();
         float homeX=a.x,homeY=a.worldY,homeDepth=a.depth;
         bool crossingDoor=Transit::onThreshold(a);
@@ -156,6 +390,14 @@ struct Trial {
             assert(shift<95); // rejects a one-frame monitor or portal jump
         }
         assert(!(Transit::crossing(a)&&Transit::home(a)));
+        if(phase==Entering&&a.site==Entering&&stage!=transit.route[actor].stage){
+            Pose current=a.pose;
+            transit.pose(actor,state,current,hand);
+            assert(std::hypot(current.gazeX-previous.gazeX,current.gazeY-previous.gazeY)<.10f);
+            assert(std::abs(current.tapLeft-previous.tapLeft)<.10f&&
+                   std::abs(current.tapRight-previous.tapRight)<.10f);
+            assert(std::abs(current.lag-previous.lag)<.08f);
+        }
         if(Transit::onThreshold(a)){
             assert(Transit::home(a)&&!Transit::crossing(a)&&a.visits==0);
             auto& j=transit.route[actor];
@@ -207,7 +449,9 @@ struct Trial {
             if(a.site==Returning){
                 auto& j=transit.route[actor];
                 if(nest.view==2){
-                    assert(std::abs(j.fromX-nest.port().x)<1&&std::abs(j.fromY+j.startH*.5f-nest.port().y)<1);
+                    auto centre=foot(a.x,a.worldY-(actor?22.5f:27.f),a.depth);
+                    assert(std::hypot(j.fromX-centre.x,j.fromY-centre.y)<.01f);
+                    if(state.pitch==0)assert(std::abs(j.fromY+j.startH*.5f-nest.port().y)<1);
                     assert(a.x==sill()&&a.depth==36&&a.worldY==412);
                 }else assert(j.atEdge()&&j.stage==Journey::OpenLeaf);
             }
@@ -220,6 +464,17 @@ struct Trial {
             transit.pose(actor,state,pose,ball);
             assert(std::isfinite(pose.roll)&&std::isfinite(ball.x)&&pos.height()>15);
             const auto& route=transit.route[actor];
+            if(!actor&&a.site==Returning&&!route.atEdge()){
+                // Same elastic offsets as the character shader. Test all
+                // starting quarters of the orbit against the desktop crop.
+                for(int q=0;q<4;++q){
+                    OrbPoint orb=Orbit::at(q*1.57079633f);
+                    transit.pose(actor,state,pose,orb);
+                    const float radius=orbRadius*(1+pose.orbPulse);
+                    assert(std::abs(orb.x+.52f*pose.sway+pose.bend)+radius<1.62f);
+                    assert(orb.y+2*pose.lift+1.25f*pose.stretch+radius<1.90f);
+                }
+            }
             if(!requestedView){
                 auto& l=route.leaf;
                 float h=float(MulDiv(dip,primary.dpi,96));
@@ -281,7 +536,7 @@ struct Trial {
         j.landingY=tier;j.landingDepth=depth;
         j.scale=.26f+.19f*std::clamp((worldY-local.y)/240.f,0.f,1.f);
         j.fromX=float(pos.x());j.fromY=float(pos.y());j.startH=float(pos.height());
-        auto target=foot(landingX,worldY,depth);
+        auto target=foot(landingX,worldY-(actor?22.5f:27.f),depth);
         bool stretched=false,compressed=false;
         while(a.site!=Inside&&stepCount<60){
             const int previousX=pos.x(),previousY=pos.y();
@@ -300,8 +555,11 @@ struct Trial {
         assert(enteringSteps==0&&beats==0&&a.worldY==worldY&&a.depth==depth);
         if(correction)assert(std::abs(a.x-state.pet[1-actor].x)>=61.99f);
         assert(stretched&&compressed&&activeTransfer>10);
-        auto feet=foot(a.x,a.worldY,a.depth);
-        assert(std::abs(feet.x-pos.x())<1&&std::abs(feet.y-pos.y()-pos.height()*.5f)<1.1f);
+        assert(std::hypot(target.x-pos.x(),target.y-pos.y())<.71f);
+        if(!state.pitch){
+            auto feet=foot(a.x,a.worldY,a.depth);
+            assert(std::abs(feet.x-pos.x())<1&&std::abs(feet.y-pos.y()-pos.height()*.5f)<1.1f);
+        }
         assert(!j.dropped&&j.landingX==0&&j.landingDepth==0&&j.t==0&&j.total==0);
         // A subsequent departure must walk to the actual hinge. The previous
         // drop column must never be reused as a second exit.
@@ -386,6 +644,25 @@ int main(){
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR key=0;
     assert(Gdiplus::GdiplusStartup(&key,&input,nullptr)==Gdiplus::Ok);
+    for(bool left:{false,true})for(int hz:{15,60,144,240}){
+        insideSocket(left,hz);
+        for(int i:{0,1})for(int view:{0,2})for(bool cancel:{false,true})
+            holdForCompanion(i,view,left,hz,cancel);
+    }
+    for(int i:{0,1})for(bool swap:{false,true})
+        holdForCompanion(i,0,swap,144,false,swap?32:220,swap?220:32);
+    puts("PASS both directions, handoff gestures, withdrawal, mismatched sizes and inside socket at 15-240 Hz");
+    for(int i:{0,1}){
+        for(bool left:{false,true})overheadRelease(i,left);
+        for(bool left:{false,true})for(int hz:{15,144}){
+            for(auto stage:{Journey::Descend,Journey::Unlatch,Journey::WalkFloor,Journey::WalkOut})
+                reverseDeparture(i,left,hz,stage);
+            reverseDeparture(i,left,hz,Journey::WalkOut,true);
+        }
+        for(auto change:{Change::Retire,Change::Narrow,Change::Reuse,Change::MoveRoom,Change::AfterLaunch,Change::Redock})
+            changeSupport(i,change);
+    }
+    puts("PASS reverse descent and pull, recommit, shelf replacement, shrinking support and post-launch release");
     for(int i:{0,1}){
         Trial(i,96,2).floating();
         for(int dpi:{96,120,144,192})Trial(i,dpi,2).run(0,false);

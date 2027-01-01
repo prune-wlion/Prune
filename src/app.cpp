@@ -15,11 +15,14 @@
 #include "secret.h"
 #include "sketch_director.h"
 #include "beat.h"
+#include "response_motion.h"
+#include "neighbor_tap.h"
 #include "ripple.h"
 #include "octopus.h"
 #include "life_lab.h"
 #include "life_view.h"
 #include "terrain_win.h"
+#include "game_presence.h"
 #include "rail_preview.h"
 #include "mark_rail.h"
 #include "terrain_view.h"
@@ -97,6 +100,8 @@ struct Actor : Character {
     }
     bool pressed=false,dragging=false,touchOrb=false;
     float contactWeight=0,contactSide=0;
+    reaction::Touch finger;
+    bool gathering=false;
     int landings=0,renderedSize=0,rearFrames=0;
     double lastMove=0,lastDraw=0;
     int drawnX=0,drawnY=0,seatRise=0;
@@ -175,7 +180,7 @@ struct Actor : Character {
         drawnX=pos.x();drawnY=pos.y();
         return true;
     }
-    bool active() const {return feelings.take.active()||walks.id()>=0||pos.moving()||bounce.active()||motion.lively()||(little&&bean.active());}
+    bool active() const {return finger.adapt>0||finger.charge>.001f||finger.pull>.002f||finger.after<.61f||feelings.take.active()||walks.id()>=0||pos.moving()||bounce.active()||motion.lively()||(little&&bean.active());}
     void animate(const Config& cfg,float dt,POINT pt,bool track,bool quiet,double now,bool game,const terrain::Ride& ride,bool crossing) {
         sleepTick();
         const float target=pressed&&!dragging&&!asleep()&&!cfg.paused?1.f:0.f;
@@ -200,6 +205,8 @@ struct Actor : Character {
             x*=falloff;y*=falloff;
         }
         bool fresh=dragging&&now-lastMove<.1;
+        finger.tick(dt,pressed,touchOrb,gathering,dragging,fresh?pos.vx()/h:0,fresh?pos.vy()/h:0);
+        if(little)bean.heldEffort=dragging?std::max(finger.force,1-reaction::ease(finger.hold/.22f)):1;
         if (!little) {
             if (cfg.orb) orbit.tick(dt,asleep()||quiet,
                   pos.moving()||motion.action()==Action::Happy||motion.action()==Action::Click);
@@ -256,10 +263,14 @@ struct Pet : Actor {
     terrain::Exploration explore;
     struct Courtesy {double wait=0,next=0;bool nearby=false;} courtesy[2];
     bool observing=false,terrainProbe=false,fullscreen=false,monitorDirty=false,forceTerrain=false;
+    GamePresence games;
+    bool gameStay=false,manualStay=false;
+    int gameSample=0;
     bool useTerrain()const{
-        return cfg.gravity&&cfg.terrain.enabled&&(!verify||terrainProbe);
+        return !gameStay&&cfg.gravity&&cfg.terrain.enabled&&(!verify||terrainProbe);
     }
     void refreshTerrain(bool force=false){
+        if(gameStay)return;
         bool enabled=useTerrain()||terrainView.enabled;
         if(!enabled&&!force){
             if(observing){
@@ -332,7 +343,7 @@ struct Pet : Actor {
         }),list.end());
         return snapshot;
     }
-    TerrainMenu terrainMenu(bool pink){
+    TerrainMenu terrainMenu(bool pink,bool fromTray){
         return {{},terrainView.enabled,
             [this](const terrain::Options& value){
                 const auto& before=cfg.terrain;
@@ -383,7 +394,7 @@ struct Pet : Actor {
             [this](HWND menu,const terrain::WindowInfo* w){
                 if(fullscreen||!useTerrain()){railPreview.close();return false;}
                 return railPreview.draw(menu,w&&desktop.interior(*w)?w->hwnd:0,desktop.snapshot(),map,seconds(),verify);
-            },[this](const auto& w){return desktop.automatic(w);}};
+            },[this](const auto& w){return desktop.automatic(w);},manualStay,fromTray};
     }
     void terrainOverlay(double now){
         if(!terrainView.enabled||fullscreen){terrainView.close();return;}
@@ -427,7 +438,8 @@ struct Pet : Actor {
         house.transfer=[this](int i,int step,int x,int y){
             Actor& a=i?zy:mainPet();
             if(step==0){
-                if(held()||menuOpen||cfg.paused||measuring||!house.hidden(i))return false;
+                if(gameStay||held()||menuOpen||cfg.paused||measuring||!house.hidden(i))return false;
+                house.backOutside&=~(1u<<i);
                 auto& resident=house.s.pet[i];
                 resident.site=prune::world::Desktop;resident.intent=0;resident.toy=resident.furniture=-1;
                 resident.pose={};resident.action=0;resident.toyScale=0;
@@ -610,6 +622,14 @@ struct Pet : Actor {
             for(int i:{0,1})if(sketches.plays(i))context.reserved|=1u<<i;
             for(int i:{0,1})if(stagePlay.playing(i))
                 explore.agent[i].delay=std::max(explore.agent[i].delay,.36);
+            // The bean can hide only from a nearby, visibly attentive plum.
+            const auto& gaze=mainPet().submitted;
+            const auto& b=explore.z;
+            const double dx=b.x-pos.x(),dy=pos.y()-b.y;
+            const double range=std::max(1.,std::hypot(dx,dy));
+            explore.z.inquiry.watched=cfg.friendVisible&&b.bound&&!context.reserved&&!mainPet().asleep()&&
+                gaze.eyeOpen>.32f&&range<4.2*pos.height()&&
+                ((gaze.gazeX+gaze.yaw)*dx+gaze.gazeY*dy)>.24*range;
             if(terrainProbe&&!verifyAutoplay){
                 for(int i:{0,1})if(!(context.reserved&(1u<<i)))explore[i].tick(dt,i?zy.pos:pos,s,map,cfg.terrain);
                 explore.relay(dt,lives,context,s,map,cfg.terrain,!quiet&&!context.reserved);
@@ -687,6 +707,13 @@ struct Pet : Actor {
     Night night;
     double doubleAt=0;
     Actor* delayed=nullptr;
+    reaction::NeighborTap palm;
+    reaction::Reply reply;
+    reaction::Timed rhythm;
+    bool soloBeat=false;
+    float lastBeatGap=10;
+    float brushX=0,brushY=0;
+    bool barSight[2]{};
     int taps=0;
     double lastTap=0;
     bool lastLittle=false;
@@ -714,15 +741,18 @@ struct Pet : Actor {
     double inputAt=0;
     int latency=0;
     void listen() {
+        if(gameStay){inputSource.stop();return;}
         auto devices=cfg.beat;
-        if(!verify&&useTerrain()&&cfg.terrain.contrastEdges&&(cfg.terrain.autoInterior||desktop.interiorCount())){
+        // Geometry-only interior tracking also uses scroll pulses. The beat
+        // switch still gates pet reactions below, independently of terrain.
+        if(!verify&&useTerrain()&&(cfg.terrain.autoInterior||desktop.interiorCount())){
             devices.keyboard&=devices.enabled;
             devices.enabled=devices.mouse=true;
         }
         inputSource.listen((!verify||testDevices)&&!cfg.paused&&!suspended?hwnd:nullptr,devices);
     }
     void clearBeats() {
-        beats.clear();ripple.reset();ripple.hide();
+        beats.clear();reply={};soloBeat=false;ripple.reset();ripple.hide();
         renderedSize=zy.renderedSize=0;
         inputAt=0;
     }
@@ -732,7 +762,7 @@ struct Pet : Actor {
         listen();dirty();nextFrame=0;
     }
     unsigned performers() const {
-        if(cfg.paused||suspended||fullscreen||!cfg.beat.enabled||!ready||held()||
+        if(gameStay||cfg.paused||suspended||fullscreen||!cfg.beat.enabled||!ready||held()||
             friends.scene==Friendship::Secret||friends.scene==Friendship::Spar||
             (friends.scene==Friendship::Nap&&wantsSleep()&&zy.wantsSleep())||friends.passing)return 0;
         auto onBar=[&](const Actor& a){
@@ -768,6 +798,10 @@ struct Pet : Actor {
         auto opts=cfg.beat;
         const int mask=beats.input(signal,opts,focus.active(),performers());
         if(!mask)return 0;
+        reply={};
+        soloBeat=(mask==1||mask==2)&&lastBeatGap>.41f;
+        lastBeatGap=0;
+        rhythm.key();
         lives.pulse();
         if((mask&1)&&!asleep())motion.engaged();
         if((mask&2)&&!zy.asleep())zy.motion.engaged();
@@ -788,7 +822,10 @@ struct Pet : Actor {
     void beatFrame(float dt) {
         BeatOptions o=cfg.beat;
         o.orbit&=cfg.orb;
+        lastBeatGap+=dt;
         ripple.tick(dt);
+        const bool partner=performers()==3&&o.duet&&o.waves&&o.ripple>0&&
+            pos.sameScreen(zy.pos)&&planted(*this)&&planted(zy)&&floorAt(*this)==floorAt(zy);
         beats.tick(dt,o,performers(),orbit,[&](int side,float strength){
             if(!cfg.gravity||!(o.waves||o.dent||o.glow))return;
             const Actor& a=side?zy:mainPet();
@@ -796,7 +833,19 @@ struct Pet : Actor {
             int x=a.pos.x();
             if(side&&o.tap)x+=int(std::lround(side*zyTapX*a.pos.height()));
             ripple.hit(x,floorAt(a),a.pos.height(),side!=0,strength);
+            if(soloBeat&&lastBeatGap<.17f){
+                reply.start(side?2:1,partner);
+                soloBeat=false;
+            }
         });
+        const Actor& listener=reply.receiver?zy:mainPet();
+        int side=(pos.x()<zy.pos.x()?-1:1)*(reply.receiver?1:-1);
+        const int contactX=listener.pos.x()+int(side*(reply.receiver?zyTapX:.37f)*listener.pos.height());
+        const int floor=floorAt(listener);
+        float crest=partner&&reply.armed?ripple.wave(contactX,floor,!reply.receiver)*.01f*o.ripple:0;
+        if(reply.tick(dt,partner&&(reply.receiver?o.tap:o.orbit),crest,side))
+            ripple.hit(contactX,floor,listener.pos.height(),reply.receiver,.31f);
+        if(cfg.friendVisible&&!pos.sameScreen(zy.pos))reply={};
     }
     void beatPose(Actor& a,Pose& p,OrbPoint& ball) {
         const auto& o=cfg.beat;
@@ -808,7 +857,7 @@ struct Pet : Actor {
             auto local=[&](int point) {
                 float offset=(o.dent?ripple.dent(point,y,a.little)*.01f*o.depth:0.f)+
                              (o.waves?ripple.wave(point,y,a.little)*.01f*o.ripple:0.f);
-                if(o.duet&&o.waves)offset+=ripple.wave(point,y,!a.little)*.01f*o.ripple;
+                if(o.duet&&o.waves&&pos.sameScreen(zy.pos))offset+=ripple.wave(point,y,!a.little)*.01f*o.ripple;
                 // Compensate for the one-pixel safety margin on the taskbar
                 // only during a hit. Use the same soft limit as the edge.
                 const float pad=std::clamp(y-a.pos.y()-.5f*h,0.f,2.f);
@@ -818,12 +867,14 @@ struct Pet : Actor {
             if(a.little&&o.tap) {
                 l=local(x-arm)-sink;r=local(x+arm)-sink;
             }
-            if(o.duet&&o.waves) {
+            if(o.duet&&o.waves&&pos.sameScreen(zy.pos)) {
                 echo=ripple.wave(x,y,!a.little)*.01f*o.ripple/h;
                 sink-=echo;
             }
         }
         beats.shape(p,ball,a.little,o,echo,sink,l,r,contact);
+        if(reply.receiver==int(a.little)&&reply.age<.31f&&contact&&
+           (a.little?o.tap:o.orbit))reply.shape(p,ball);
     }
     bool clippedHand=false;
     void drawPass() {
@@ -946,7 +997,7 @@ struct Pet : Actor {
         pos.gravity(on);zy.pos.gravity(on);
     }
     void resetPair() {
-        orbit=Orbit();groundRoll={};clearBeats();show={};night={};
+        orbit=Orbit();groundRoll={};clearBeats();show={};night={};palm={};
         for (Actor* a:{&mainPet(),&zy}) {
             a->walks={};a->feelings={};a->groundStyle=false;
             a->motion=Motion();a->gesture={};a->resetBean();a->bounce=Bounce();a->look=a->cuddle=0;
@@ -1038,6 +1089,8 @@ struct Pet : Actor {
         a.touchOrb=!a.little&&cfg.orb&&((pixel>>8)&255)>((pixel>>16)&255)&&(pixel&255)<((pixel>>8)&255);
         a.pressed=true;a.dragging=false;a.lastMove=seconds();
         a.start=a.last=p;
+        float scale=2.f/std::max(1,a.pos.height());
+        a.finger.begin((p.x-a.pos.x())*scale,(a.pos.y()-p.y)*scale);
         a.contactSide=std::clamp(2.f*(p.x-a.pos.x())/std::max(1,a.pos.height()),-1.f,1.f);
         if(!a.pos.projected())a.pos.grab(p.x,p.y);
         if(!backgroundTest(verify))SetCapture(a.hwnd);
@@ -1064,6 +1117,7 @@ struct Pet : Actor {
         if(!cancel)lives.event(moved?"drag":"click",a.little);
         a.pressed=a.dragging=false;
         a.pos.release(cancel||cfg.paused?1.f:float(seconds()-a.lastMove));
+        a.finger.release(!cancel&&moved&&a.touchOrb,a.pos.vx()/float(a.pos.height()),-a.pos.vy()/float(a.pos.height()));
         if (GetCapture()==a.hwnd) ReleaseCapture();
         float h=float(a.pos.height());
         if(cancel||moved)delayed=nullptr;
@@ -1082,20 +1136,27 @@ struct Pet : Actor {
             dirty();
         } else if (!cancel&&!cfg.paused) {
             if(!explore[a.little].bound&&(clickCode(a)||easterEgg(a))){show.clicks={};delayed=nullptr;nextFrame=0;return;}
+            if(delayed==&a){a.motion.trigger(Action::Click,a.contactSide,a.finger.up);nextFrame=0;return;}
             if (a.touchOrb&&!a.asleep()) play(a,Action::Happy);
             else play(a,Action::Click,2*(a.start.x-a.pos.x())/h,-2*(a.start.y-a.pos.y())/h);
             // A click may invite an idle listener, never overwrite a solo.
             const int listener=1-int(a.little);
             if (cfg.friendVisible&&!focus.active()&&world().ready(listener)&&
                 lives.m[listener].node.id<0&&!lives.pauses.scene[listener].active())
-                friends.clicked(a.little);
+                friends.clicked(a.little,a.touchOrb?Friendship::Orb:
+                    a.little&&a.finger.up<-.23f?Friendship::Skirt:Friendship::Body);
         }
         nextFrame=0;
     }
     void cancelHeld() { up(*this,true); up(zy,true); }
     void command(UINT id,Actor* which=nullptr) {
         if (!id) return;
-        if(id==ResetTerrainPosition){home();return;}
+        if(id==GameStay){
+            if(!manualStay&&!tray&&!verify)return;
+            manualStay=!manualStay;nextFrame=0;
+            return;
+        }
+        if(id==ResetTerrainPosition){if(!gameStay)home();return;}
         if(!verify&&(id==Orb||id==Spin||id==Friend))return;
         // The elapsed clock never changes the pets' activity or the focus session.
         if(id==StartWatch||id==PauseWatch||id==EndWatch) {
@@ -1209,13 +1270,18 @@ struct Pet : Actor {
         }
         case Quit: DestroyWindow(hwnd);return;
         case Reset:
-            explore.reset(world());cfg.terrain={};desktop.clearExcluded();desktop.clearInterior();terrainView.enabled=false;forceTerrain=true;
-            lives=life::Life(lives.seed);
+            explore.reset(world());
+            {auto keep=cfg.terrain.excluded;cfg.terrain={};cfg.terrain.excluded=std::move(keep);}
+            desktop.clearInterior();terrainView.enabled=false;forceTerrain=true;
+            // The shared command path already interrupted active actions.
+            // Keep the residents' memories, relationship and habits when
+            // resetting desktop preferences, including the next world save.
             cfg.beat={};
             cfg.dip=defaultSize;cfg.zyDip=defaultZySize;cfg.customMinutes=25;cfg.topmost=cfg.follow=true;cfg.paused=cfg.pass=false;
-            cfg.orb=cfg.roam=cfg.spin=true;focus.cancel();watch.cancel();
+            cfg.orb=cfg.roam=cfg.spin=true;
             gravity(true);pos.restore(0,0,cfg.dip,false);
-            showFriend(true);resetPair();setStyle();break;
+            showFriend(true);resetPair();setStyle();
+            finger.adapt=zy.finger.adapt=.9f;break;
         default:
             if (resizeZy||(id>=SizeBase+minSize&&id<=SizeBase+maxSize)) {
                 friends.stop();clearBeats();
@@ -1345,6 +1411,7 @@ struct Pet : Actor {
             }
         }
         auto due=pending()?std::min(nextCarry,nextFrame):nextFrame;
+        if(gameStay)return due-seconds();
         if(observing&&!cfg.paused&&desktop.followingPage())due=std::min(due,now+1./180);
         if(observing&&!cfg.paused&&(desktop.sliding()||recentResize>now))due=std::min(due,now+1./180);
         return due-seconds();
@@ -1381,7 +1448,7 @@ struct Pet : Actor {
         house.n.petMenuOpen=menuOpen=true;
         int choice=showMenu(hwnd,at,cfg,focus,watch,who.little,tray,saveFailed,
                             cfg.customMinutes,verify,[this]{return menuFrame();},
-                            [this](const BeatOptions& b){options(b);},terrainMenu(who.little),body);
+                            [this](const BeatOptions& b){options(b);},terrainMenu(who.little,fromTray),body);
         railPreview.close();
         house.n.petMenuOpen=menuOpen=false;
         if (running) {
@@ -1392,6 +1459,7 @@ struct Pet : Actor {
     }
     void shelfMotion(float dt,bool both,double now){
         platform::Stage stage{};
+        stage.geometry=&map;
         stage.enabled=cfg.roam&&cfg.gravity&&(!verify||verifyAutoplay)&&
             !held()&&(!menuOpen||stagePlay.active)&&!fullscreen&&!show.active()&&!sketches.active()&&
             !lives.prop.present&&!lives.link.active()&&friends.scene==Friendship::Free&&
@@ -1413,7 +1481,7 @@ struct Pet : Actor {
             if(r.bound){
                 if(r.surface<0||r.surface>=int(map.surfaces.size())){s.ready=false;continue;}
                 auto& e=map.surfaces[r.surface];
-                s.ready&=terrain::horizontal(e.kind)&&!r.reroute;
+                s.ready&=terrain::horizontal(e.kind)&&!r.reroute&&!e.retiring;
                 s.support=uintptr_t(e.hwnd)^(uintptr_t(e.generation)<<1);
                 s.left=float(e.a.x);s.right=float(e.b.x);
             }
@@ -1434,9 +1502,48 @@ struct Pet : Actor {
             stage.bar[1]={watchBadge.rim(4),watchBadge.rim(206),watchBadge.sill(),watch.fraction(now),3};
         if((focus.active()||watch.active())&&!stage.bar[0].kind&&!stage.bar[1].kind)stage.enabled=false;
         stagePlay.tick(dt,stage);
+        if(stagePlay.recoverAt>=0&&cfg.terrain.autonomous&&stage.enabled){
+            unsigned free=0;
+            for(int i:{0,1})if(stage.seat[i].ready)free|=1u<<i;
+            explore.retrieve(lives,world(),desktop.snapshot(),map,cfg.terrain,
+                             stagePlay.recoverAt,stagePlay.frame.x,free);
+        }
+        // Micro-gestures can live inside a pause shorter than the orbit's
+        // decay. A full platform performance still owns its original space.
+        for(int i:{0,1}){
+            const auto& bar=stage.bar[i];
+            barSight[i]=bar.kind&&stage.seat[i].ready&&(performers()&(1u<<i))&&
+                !menuOpen&&!stagePlay.active&&!show.active()&&!fullscreen;
+        }
+        rhythm.settle(dt,barSight[0]||barSight[1]);
+        if(barSight[0]){
+            const auto& bar=stage.bar[0];
+            brushX=bar.left+(bar.right-bar.left)*(.295f+.64f*bar.progress);
+            brushY=bar.bottom;
+        }
         auto& f=stagePlay.frame;
-        badge.respond(f.contact,f.bar==0?f.strength:0);
+        badge.respond(barSight[0]&&rhythm.glance>.01f?brushX:f.contact,
+            barSight[0]?rhythm.glance*.4f:f.bar==0?f.strength:0);
         watchBadge.respond(f.contact,f.bar==1?f.strength:0);
+    }
+    void neighborGesture(float dt,bool both,bool quiet,double now){
+        const bool carrying=dragging||zy.dragging;
+        if(!carrying&&!palm.visible()&&!palm.offered){palm.stable=0;return;}
+        const bool bean=carrying?zy.dragging:palm.byBean;
+        const Actor& visitor=bean?zy:mainPet();
+        const Actor& host=bean?mainPet():zy;
+        const auto& ride=explore[!bean];
+        const bool available=both&&cfg.orb&&!quiet&&!menuOpen&&!cfg.pass&&!house.reserved()&&
+            !house.carrying&&!show.active()&&!sketches.active()&&!night.animating()&&!stagePlay.active&&
+            !lives.link.active()&&!lives.prop.present&&friends.scene==Friendship::Free&&
+            !friends.passing&&!beats.active()&&!(dragging&&touchOrb)&&pos.sameScreen(zy.pos)&&
+            !night.forActor(0).kind&&!night.forActor(1).kind&&!asleep()&&!zy.asleep()&&
+            !host.wantsSleep()&&!host.pos.moving()&&host.pos.grounded()&&!host.pos.clingSide()&&
+            !ride.gripping()&&!ride.interiorActing()&&!ride.flight()&&lives.m[!bean].node.id<0&&
+            host.motion.action()==Action::Idle;
+        const bool still=carrying&&(palm.visible()||now-visitor.lastMove>.10);
+        palm.tick(dt,available,carrying,still,bean,float(zy.pos.x()-pos.x()),float(zy.pos.y()-pos.y()),
+                  float(pos.height()),float(zy.pos.height()));
     }
     void personalMotion(float dt,bool both,bool quiet) {
         const auto w=world();
@@ -1455,12 +1562,15 @@ struct Pet : Actor {
             a.groundStyle=free&&(mind.node.id<0||mind.node.walk)&&!a.gesture.amount;
             const bool travel=a.groundStyle&&(a.pos.walking()||a.pos.rolling()||(ride.bound&&ride.move()==0));
             const float vx=ride.bound&&!i&&dt>0?float(ride.rollDistance/dt):float(a.pos.vx());
-            a.walks.tick(dt,i,travel?vx/std::max(1,a.pos.height()):0,mind,together,ride.bound||quiet);
+            float strideSpeed=travel?vx/std::max(1,a.pos.height()):0;
+            a.walks.contact(dt,strideSpeed,i?a.stride:a.groundRoll.value(),together,peer.wantsSleep());
+            a.walks.tick(dt,i,strideSpeed,mind,together,ride.bound||quiet);
             const bool gap=free&&w.enabled&&!quiet&&!a.pos.moving()&&a.walks.id()<0&&
                 !a.gesture.amount&&!a.bounce.active()&&!beats.active()&&mind.node.id<0&&
                 !lives.link.active()&&a.motion.action()==Action::Idle&&(!i||!a.bean.active());
             a.feelings.tick(dt,i,lives,gap,w.side(i),together,peer.asleep(),a.orbit.phase,
-                            localHour,&peer.feelings);
+                            localHour,&peer.feelings,
+                            faces::Actor::facing(a.submitted,peer.submitted,w.side(i)));
         }
     }
     void submit(Actor& a,bool both) {
@@ -1474,6 +1584,10 @@ struct Pet : Actor {
         const auto& ride=explore[a.little];
         const bool styled=a.groundStyle&&a.walks.apply(a.submitted,a.stride,1.f,a.groundRoll.value());
         if(styled)a.composed=true;
+        if(!ride.bound&&ride.probe>0&&!a.composed&&!a.asleep()&&a.pos.grounded()){
+            ride.shape(a.submitted,a.stride,a.gait);
+            if(!a.little)ride.hand(a.ball,&a.submitted);
+        }
         if(ride.bound&&!a.asleep()){
             ride.shape(a.submitted,a.stride,a.gait);
             if(!a.little){
@@ -1488,6 +1602,17 @@ struct Pet : Actor {
            !friends.passing&&!sketches.plays(a.little)&&!lives.prop.present&&!ride.gripping()&&
            !lives.link.active()&&!show.active()&&friends.scene==Friendship::Free){
             eyelids=a.feelings.take.apply(a.little,a.submitted,a.ball);
+            if(cfg.orb&&feelings.signal>0&&!a.pressed&&lives.m[a.little].node.id<0){
+                if(!a.little)feelings.invite(a.submitted,a.ball);
+                else if(a.motion.action()==Action::Idle&&!a.pos.moving()&&!a.bean.active()){
+                    float t=1.18f-feelings.signal;
+                    float glance=reaction::arc(t,.19f,.51f,1.04f);
+                    int side=-feelings.signalSide;
+                    a.submitted.yaw+=(side*.39f-a.submitted.yaw)*glance;
+                    a.submitted.gazeX+=(side*.86f-a.submitted.gazeX)*glance;
+                }
+                a.composed=true;
+            }
             if(eyelids.weight>0)a.composed=true;
         }
         a.gpu.eyelids(a.little,eyelids);
@@ -1509,9 +1634,54 @@ struct Pet : Actor {
         }
         beatPose(a,a.submitted,a.ball);
         if(ride.bound&&!a.little&&!a.asleep())ride.hand(a.ball,&a.submitted);
+        if(a.motion.touchedAwake()){
+            float t=a.motion.wakeAge(),d=float(a.motion.wakeSide());
+            float check=reaction::arc(t,.09f,.48f,1.18f);
+            if(!a.little&&cfg.orb)reaction::reach(a.ball,d*1.05f,.66f,1.06f,check);
+            if(a.little&&rest.cap()){
+                a.submitted.rub=d*.86f*check;a.submitted.dab=.61f*check;
+            }
+            a.composed=true;
+        }
         if(stagePlay.playing(a.little)&&!a.dragging&&!a.asleep()&&!a.pressed&&!rest.kind){
             stagePlay.frame.apply(a.little,a.submitted,a.ball);
             a.composed=true;
+        }
+        if(!a.wantsSleep()&&!rest.kind&&!(house.reserved()&(1<<a.little))){
+            auto& p=a.submitted;
+            if(!a.pressed&&!a.dragging){
+                rhythm.shape(a.little,p,a.ball);
+                if(barSight[a.little]&&rhythm.glance>.001f){
+                    float k=rhythm.glance;
+                    p.gazeY+=.81f*k;p.pitch+=.095f*k;
+                    if(a.little){p.eyeWide+=.1f*k;p.tapRight+=.28f*k;}
+                    else{
+                        float scale=2.f/std::max(1,pos.height());
+                        float x=std::clamp((brushX-pos.x())*scale,-1.21f,1.21f);
+                        float y=std::clamp((pos.y()-brushY)*scale-.19f,.78f,1.33f);
+                        reaction::reach(a.ball,x,y,1.08f,k);p.gazeX+=x*.54f*k;
+                    }
+                }
+                if(both&&friends.echo>0&&friends.lead!=a.little&&!focus.active()&&
+                   pos.sameScreen(zy.pos)&&friends.scene==Friendship::Free&&!lives.link.active()&&
+                   lives.m[a.little].node.id<0&&!lives.pauses.scene[a.little].active()){
+                    float t=1.7f-friends.echo,attend=reaction::arc(t,0,.31f,1.48f);
+                    if(friends.touch==Friendship::Orb){
+                        auto point=orbit.point();
+                        float seek=reaction::ease((.14f-point.z)/.82f)*attend;
+                        p.roll+=.21f*seek*Friendship::side(*this,zy);
+                        p.gazeY+=.72f*attend*point.y;p.gazeX+=.32f*point.x*attend;
+                        p.eyeWide+=.18f*seek;
+                    }else if(friends.touch==Friendship::Skirt){
+                        float toward=reaction::arc(t,.45f,.83f,1.66f);
+                        reaction::reach(a.ball,Friendship::side(*this,zy)*(.62f+.53f*toward),
+                            .43f-.67f*toward,1.07f,std::max(toward,attend));
+                        p.pitch-=.12f*attend;p.gazeY-=.41f*attend;
+                    }
+                }
+            }
+            a.finger.shape(a.little,a.dragging,p,a.ball);
+            if(palm.visible()){palm.shape(a.little,p,a.ball);a.composed=true;}
         }
         house.transit.pose(a.little,house.s,a.submitted,a.ball);
         if(house.enabled&&house.s.pet[a.little].site==prune::world::Desktop)
@@ -1530,8 +1700,67 @@ struct Pet : Actor {
         return r.bound&&(r.routing()||r.freefall||r.slide>0||r.brace>0||
                          r.changeTime<.095||std::abs(r.balance)>.055||r.interiorActing());
     }
+    void gameMode(double now){
+        const bool requested=games.poll(now,cfg.terrain.avoidFullscreen,manualStay,verify,gameSample);
+        if(gameStay==requested){
+            if(gameStay){
+                // Windows can restore a layered surface on shell/display changes.
+                // Reassert shelter without re-entering or restarting the clocks.
+                for(HWND w:{hwnd,zy.hwnd,house.n.hwnd,passingWindow})
+                    if(w&&IsWindowVisible(w))ShowWindow(w,SW_HIDE);
+            }
+            return;
+        }
+        gameStay=requested;
+        lastFrame=now;checkScreen=nextFrame=0;
+        if(!requested){
+            house.shelter(false);
+            forceTerrain=true;listen();
+            return;
+        }
+        // Suppress every visible layer before the off-camera transfer. Do
+        // not play a route across a game or put a window over its controls.
+        inputSource.stop();
+        if(picker.active()){picker.cancel();markTarget={};}
+        railPreview.close();terrainView.close();
+        if(observing)desktop.watch(0,0);
+        trackPageDrag=dividerHeld=false;recentResize=0;
+        cancelHeld();delayed=nullptr;taps=0;
+        takeControl(3,"游戏时回家");
+        explore.reset(world());
+        clearBeats();show.stop();show.clicks={};palm={};night={};
+        sketches.cast=-1;stagePlay.active=stagePlay.loose=false;stagePlay.recoverAt=-1;
+        effect.hide();bedding[0].hide();bedding[1].hide();capOrdered=false;
+        badge.close();watchBadge.close();
+        if(passed){ShowWindow(passingWindow,SW_HIDE);ballFrames.hide();passed=false;}
+        for(auto* a:{&mainPet(),&zy}){
+            ShowWindow(a->hwnd,SW_HIDE);
+            a->pos.freeze();a->bounce={};a->groundRoll={};a->finger={};
+            a->motion.trigger(Action::Idle);a->resetBean();a->renderedSize=0;
+        }
+        if(house.enabled){
+            house.shelter(true);
+            house.tick(0,displays.front(),focus.active(),true,true,false,true);
+            house.present(0);
+            previousReserve=house.reserved();
+        }
+    }
+    bool tickFocus(double now){
+        if(!focus.tick(now))return false;
+        if(!focus.rest()){
+            if(house.enabled)house.s.emit(prune::world::Focus,3,L"一起专注",L"完成了一轮专注，小屋也记住了今天的努力。");
+            lives.event("finish",0);
+        }
+        return true;
+    }
     void update(double now) {
         syncLanguage();
+        gameMode(now);
+        if(gameStay){
+            tickFocus(now);
+            lastFrame=now;nextFrame=now+.25;
+            return;
+        }
         if(show.preview>=0){lastFrame=now;nextFrame=now+.20;return;}
         float dt=std::clamp(float(now-lastFrame),0.f,.4f);
         lastFrame=now;
@@ -1558,17 +1787,29 @@ struct Pet : Actor {
             if(!show.active()&&!target->wantsSleep()&&!cfg.paused&&!focus.state())command(Toss,target);
         }
         worldTick(dt,now);
-        if (focus.tick(now)) {
-            if(house.enabled&&!focus.rest())house.s.emit(prune::world::Focus,3,L"一起专注",L"完成了一轮专注，小屋也记住了今天的努力。");
-            if(!focus.rest())lives.event("finish",0);
+        if (tickFocus(now)) {
             bool show=!cfg.paused&&!held();
-            if(show&&house.reserved()&&!focus.rest()){
-                for(int i:{0,1})if(house.hidden(i))house.touch[i]=.72f;
-                else if(!house.s.pet[i].site)(i?zy:mainPet()).motion.perform(Action::Happy);
-            }
-            if(show&&!house.reserved()) {
-                friends.start(Friendship::Celebrate,*this,zy,cfg.friendVisible);
-                if(!focus.rest()&&cfg.beat.enabled&&cfg.beat.duet)beats.celebrate();
+            if(show&&focus.rest()){
+                rhythm.rest=0;
+                for(int i=0;i<=int(cfg.friendVisible);++i){
+                    auto& a=i?zy:mainPet();
+                    if(house.hidden(i)){
+                        if(house.s.pet[i].action!=prune::world::Sleep)house.touch[i]=.36f;
+                    }else if(!a.wantsSleep())a.motion.engaged();
+                }
+            }else if(show){
+                rhythm.finish=0;
+                if(house.reserved()){
+                    for(int i:{0,1}){
+                        if(house.hidden(i)){
+                            if(house.s.pet[i].action!=prune::world::Sleep)house.touch[i]=.72f;
+                        }else if(!house.s.pet[i].site)(i?zy:mainPet()).motion.perform(Action::Happy);
+                    }
+                }else{
+                    friends.start(Friendship::Celebrate,*this,zy,cfg.friendVisible);
+                    friends.stage=-1;motion.trigger(Action::Idle);
+                    if(cfg.beat.enabled&&cfg.beat.duet)beats.celebrate();
+                }
             }
         }
         if (test==2&&now>=playAt) {
@@ -1603,6 +1844,8 @@ struct Pet : Actor {
                 SYSTEMTIME local{};GetLocalTime(&local);
                 localHour=verify?12:int(local.wHour);nextClock=now+30;
             }
+            gathering=delayed==&mainPet();zy.gathering=delayed==&zy;
+            rhythm.tick(dt,watch.state()==1,watch.elapsed(now));
             animateTerrain(dt,pt,track,quiet,now,false);
             night.conditions(lives,localHour,cfg.orb);
             night.tick(dt,*this,zy,both,friends,house.reserved());
@@ -1610,6 +1853,7 @@ struct Pet : Actor {
             beatFrame(dt);
             shelfMotion(dt,both,now);
             personalMotion(dt,both,quiet);
+            neighborGesture(dt,both,quiet,now);
             if (moving&&!(pos.moving()||(both&&zy.pos.moving()))) dirty();
         }
         if(!cfg.paused)ripple.present(hwnd,cfg.topmost,verify,cfg.beat,displays);
@@ -1618,6 +1862,16 @@ struct Pet : Actor {
         const double restStep=1./(gpu.software()?24:30);
         const bool restFrame=now+.002>=restDue;
         if(restFrame)restDue=(restDue>now-restStep*.65?restDue:now)+restStep;
+        // The room has its own animation budget. Its snow, lamps and vines
+        // should not push a quiet pair on the desktop to the room frame rate.
+        // Keep the normal desktop idle cadence. Only the GPU submission can
+        // be skipped. Movement, input, perception and physics still tick.
+        const bool roomOnly=house.enabled&&house.n.drawer.level==2&&!house.reserved()&&
+            !house.carrying&&!house.petals.reacting()&&!held()&&!palm.visible()&&
+            !stagePlay.active&&!sketches.active()&&!show.active()&&!night.animating()&&
+            !beats.active()&&!ripple.active()&&!lives.active()&&!lives.prop.present&&
+            friends.scene==Friendship::Free&&friends.echo<=0&&!friends.passing&&
+            rhythm.rest>=1.6f&&rhythm.hour>=.55f&&now>=attentionUntil;
         for (Actor* a:{&mainPet(),&zy}) {
             if (a->little&&!both) continue;
             if(house.hidden(a->little)){
@@ -1627,10 +1881,12 @@ struct Pet : Actor {
             const bool sleeping=a->asleep()&&!a->active()&&!night.forActor(a->little).animating();
             // The travelling actor owns the high refresh budget. Its idle
             // companion can reuse the previous surface between pose updates.
-            const bool passive=!sketches.plays(a->little)&&!a->active()&&!a->pressed&&!animatingSupport(a->little)&&!show.active()&&!beats.active()&&
+            const bool passive=!palm.visible()&&!sketches.plays(a->little)&&!a->active()&&!a->pressed&&!animatingSupport(a->little)&&!show.active()&&!beats.active()&&
                 !night.animating()&&!lives.active()&&friends.scene==Friendship::Free&&
                 (a->little?pos.moving():(both&&zy.pos.moving()));
-            const bool refresh=!cfg.paused&&(sleeping?restFrame:
+            const bool roomIdle=roomOnly&&!a->active()&&!a->pressed&&!a->gesture.amount&&
+                !explore[a->little].bound&&explore[a->little].probe<=0;
+            const bool refresh=!cfg.paused&&((sleeping||roomIdle)?restFrame:
                 !passive||now-a->lastDraw>=1./60-.001);
             if (refresh||a->renderedSize!=a->pos.height()||(!a->little&&passed!=(friends.passing||house.transit.route[0].handOut))) {
                 // Submit both GPU command streams before waiting for either
@@ -1685,7 +1941,7 @@ struct Pet : Actor {
         clocks(now);
         bool sleepingVisible=(!house.hidden(0)&&asleep())||(both&&!house.hidden(1)&&zy.asleep());
         bool playing=stagePlay.active||sketches.active()||night.animating()||show.active()||(friends.scene!=Friendship::Free&&friends.scene!=Friendship::Nap);
-        bool fast=held()||(!cfg.paused&&((!house.hidden(0)&&active())||(both&&!house.hidden(1)&&zy.active())||playing||beats.active()||ripple.active()));
+        bool fast=held()||(!cfg.paused&&palm.visible())||(!cfg.paused&&(rhythm.rest<1.6f||rhythm.hour<.55f||friends.echo>0))||(!cfg.paused&&((!house.hidden(0)&&active())||(both&&!house.hidden(1)&&zy.active())||playing||beats.active()||ripple.active()));
         int fps=fast?(gpu.software()?30:60):(sleepingVisible||focus.active())?(gpu.software()?24:30):
                 cfg.orb?(gpu.software()?20:30):both?20:12;
         if(fullscreen&&!fast)fps=8;
@@ -1720,6 +1976,9 @@ struct Pet : Actor {
             const double slip=nextFrame>0&&fps>=24?std::clamp(now-nextFrame,0.,.24*step):0.;
             nextFrame=now+step-slip;
         }
+        // An idle or paused renderer should not sleep through the start of
+        // a game. At normal rates, sample on the next regular frame instead.
+        if(cfg.terrain.avoidFullscreen)nextFrame=std::min(nextFrame,now+.25);
     }
     LRESULT probe(Actor& a,WPARAM code,LPARAM lp) {
         if(!verify) return 0;
@@ -1733,6 +1992,34 @@ struct Pet : Actor {
             nextFrame=0;return 1;
         }
         switch (code) {
+        case 394:return int(rhythm.glance*1000);
+        case 395:return int(rhythm.rest*100);
+        case 396:return int(rhythm.finish*100);
+        case 397:return int(rhythm.hour*100);
+        case 398:return int(a.finger.charge*1000);
+        case 399:return int(a.finger.force*1000);
+        case 400:return int(a.finger.pull*1000);
+        case 401:return int(reply.weight()*1000);
+        case 402:return int(friends.touch);
+        case 407:return palm.visible()?1+int(1000*palm.age):0;
+        case 408:
+            if(lp< -1||lp>2||!house.enabled)return 0;
+            gameSample=int(lp);games.next=nextFrame=0;return 1;
+        case 409:return gameStay;
+        case 410:return manualStay;
+        case 411:return (IsWindowVisible(hwnd)?1:0)|(IsWindowVisible(zy.hwnd)?2:0)|
+            (house.n.revealed?4:0)|(badge.open()?8:0)|(watchBadge.open()?16:0)|
+            (bedding[0].visible()||bedding[1].visible()?32:0)|(effect.visible()||passed?64:0);
+        case 412:return house.backOutside;
+        case 413:return inputSource.mask();
+        case 414:return house.sheltered;
+        case 415:cfg.terrain.avoidFullscreen=lp!=0;games.next=nextFrame=0;return 1;
+        case 404:return int(delayed!=nullptr);
+        case 405:return int((barSight[0]?1:0)+(barSight[1]?2:0));
+        case 406:
+            // Test-only exclusion. Never expose actual window or application names.
+            if(lp==1)cfg.terrain.excluded=L"PruneVerificationOnly.exe";
+            return cfg.terrain.excluded==L"PruneVerificationOnly.exe";
         case 5: return int(a.motion.action());
         case 6: return (tray?1:0)|(cfg.pass?2:0)|(cfg.topmost?4:0)|(cfg.paused?8:0)
                         |(cfg.follow?16:0)|(saveFailed?32:0)|(a.pressed?64:0)|(a.pos.moving()?128:0);
@@ -2212,11 +2499,15 @@ struct Pet : Actor {
             if(backgroundTest(verify)) omitFromDesktop(a->hwnd);
             if(!a->little||cfg.friendVisible) a->present(cfg);
         }
-        ready=true;listen();
-        ShowWindow(hwnd,SW_SHOWNOACTIVATE);
-        if(cfg.friendVisible) ShowWindow(zy.hwnd,SW_SHOWNOACTIVATE);
+        ready=true;
         notify(true);
         if(!verify)startHouse();
+        gameMode(seconds());
+        listen();
+        if(!gameStay){
+            ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+            if(cfg.friendVisible)ShowWindow(zy.hwnd,SW_SHOWNOACTIVATE);
+        }
         lastFrame=seconds();
     }
     void run() {

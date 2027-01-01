@@ -5,16 +5,20 @@ from discovery_window_test import Discovery,Session,check,os,passed,wait,win
 
 def check_cycle(d,code):
     d.reset()
-    for expected in (code,120+10*((code-65)//5)+(code-65)%5,125+10*((code-65)//5)+(code-65)%5,code):
+    first=120+10*((code-65)//5)+(code-65)%5
+    seen=[]
+    for _ in range(6):
         d.path(d.points(code))
         wait(lambda:d.p.m(102)>=0,"recognition",2)
         actual=d.p.m(102)
-        check(actual==expected,f"expected reply {expected}, got {actual}")
+        check(actual in (code,first,first+5) and (not seen or actual!=seen[-1]),f"wrong reply {actual}, after {seen}")
+        seen.append(actual)
         d.point((d.center,d.floor-6*d.h))
         wait(lambda:d.p.m(102)==-1,"end of gesture",4.2)
         time.sleep(1.04)
         check(d.p.m(102)==-1,"restarted without new input")
-    passed(f"Gesture {code} has three replies before the first returns")
+    check(len(set(seen[:3]))==len(set(seen[3:]))==3 and seen[3]!=seen[0],f"predictable repeated set {seen}")
+    passed(f"Gesture {code} varied across sets {seen}")
 
 
 if __name__=="__main__":
